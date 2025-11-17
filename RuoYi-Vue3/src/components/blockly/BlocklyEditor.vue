@@ -1,0 +1,308 @@
+<template>
+  <div class="blockly-editor">
+    <div ref="blocklyDiv" class="blockly-workspace"></div>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import * as Blockly from 'blockly/core'
+import { javascriptGenerator } from 'blockly/javascript'
+import { pythonGenerator } from 'blockly/python'
+import MCL from '@/blockly/blockly-mcl.js'
+import { applyAllPatches } from '@/blockly/utils/blockly-patches.js'
+
+// 引入自定义积木与生成器
+import '@/blockly/blocks/crypto-blocks.js'
+import '@/blockly/generators/crypto-mcl-generators.js'
+import '@/blockly/generators/system-mcl-generators.js'
+import '@/blockly/generators/crypto-python-generators.js'
+import '@/blockly/generators/crypto-javascript-generators.js'
+
+
+// 引入已有的生成器定制
+import '@/blockly/blockly-javascript-custom.js'
+import '@/blockly/blockly-python-custom.js'
+
+const emit = defineEmits(['update:code', 'update:xml'])
+const props = defineProps({
+  initialXml: { type: String, default: '<xml xmlns="https://developers.google.com/blockly/xml"></xml>' },
+  codeLanguage: { type: String, default: 'mcl' }
+})
+
+const blocklyDiv = ref(null)
+let workspace = null
+
+const toolboxXml = `
+<xml xmlns="https://developers.google.com/blockly/xml" style="display: none">
+  <category name="逻辑" colour="#5C81A6">
+    <block type="logic_compare"></block>
+    <block type="logic_operation"></block>
+    <block type="logic_negate"></block>
+    <block type="logic_boolean"></block>
+    <block type="logic_null"></block>
+    <block type="logic_ternary"></block>
+  </category>
+  <category name="循环" colour="#5CA65C">
+    <block type="controls_repeat_ext"></block>
+    <block type="controls_whileUntil"></block>
+    <block type="controls_for"></block>
+    <block type="controls_forEach"></block>
+    <block type="controls_flow_statements"></block>
+  </category>
+  <category name="数学" colour="#5C68A6">
+    <block type="math_number"></block>
+    <block type="math_arithmetic"></block>
+    <block type="math_single"></block>
+    <block type="math_trig"></block>
+    <block type="math_constant"></block>
+    <block type="math_modulo"></block>
+    <block type="math_constrain"></block>
+    <block type="math_random_int"></block>
+    <block type="math_random_float"></block>
+  </category>
+  <category name="变量" colour="#A65C81" custom="VARIABLE"></category>
+  <category name="密码学" colour="#A65C5C">
+    <block type="crypto_number"></block>
+    <block type="crypto_sbox_4x4"></block>
+    <block type="crypto_sbox_def"></block>
+    <block type="crypto_sbox"></block>
+    <block type="crypto_bitwise_expr"></block>
+    <block type="crypto_bitwise_not32"></block>
+    <block type="crypto_assign"></block>
+    <block type="crypto_expr_infix"></block>
+    <block type="crypto_get_text"></block>
+  </category>
+</xml>`
+
+function initWorkspace() {
+  applyAllPatches(Blockly)
+  workspace = Blockly.inject(blocklyDiv.value, {
+    toolbox: toolboxXml,
+    renderer: 'zelos',
+    theme: Blockly.Themes.Classic,
+    scrollbars: true,
+    trashcan: true,
+    comments: true,
+    sounds: false,
+    zoom: { controls: true, wheel: true, startScale: 1, maxScale: 2, minScale: 0.5, scaleSpeed: 1.1 },
+  })
+
+  let updateTimeout = null
+  workspace.addChangeListener((event) => {
+    if (updateTimeout) clearTimeout(updateTimeout)
+    const isDrag = event && (event.type === Blockly.Events.BLOCK_DRAG || (event.type === Blockly.Events.BLOCK_MOVE && event.reason === 'drag'))
+    updateTimeout = setTimeout(() => {
+      const code = generateCode(props.codeLanguage)
+      emit('update:code', code)
+      try {
+        const xmlDom = Blockly.Xml.workspaceToDom(workspace)
+        const xmlText = (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.domToText)
+          ? Blockly.utils.xml.domToText(xmlDom)
+          : Blockly.Xml.domToText(xmlDom)
+        emit('update:xml', xmlText)
+      } catch (e) {
+        emit('update:xml', '<!-- XML生成失败 -->')
+      }
+      updateTimeout = null
+    }, isDrag ? 500 : 150)
+  })
+
+  if (props.initialXml) {
+    importXml(props.initialXml)
+  }
+}
+
+function generateCode(lang = 'mcl') {
+  if (!workspace) return ''
+  switch (lang) {
+    case 'python':
+      return pythonGenerator.workspaceToCode(workspace)
+    case 'javascript':
+      return javascriptGenerator.workspaceToCode(workspace)
+    case 'mcl':
+    default:
+      return MCL.workspaceToCode(workspace)
+  }
+}
+
+function clearWorkspace() {
+  if (workspace) workspace.clear()
+}
+
+function zoomIn() {
+  if (workspace) workspace.setScale(workspace.getScale() * 1.1)
+}
+
+function zoomOut() {
+  if (workspace) workspace.setScale(workspace.getScale() / 1.1)
+}
+
+function resetZoom() {
+  if (workspace) workspace.setScale(1)
+}
+
+function exportXml() {
+  const xmlDom = Blockly.Xml.workspaceToDom(workspace)
+  return Blockly.Xml.domToText(xmlDom)
+}
+
+function getXmlText() {
+  try {
+    const xmlDom = Blockly.Xml.workspaceToDom(workspace)
+    const toText = (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.domToText)
+      ? Blockly.utils.xml.domToText(xmlDom)
+      : Blockly.Xml.domToText(xmlDom)
+    return toText
+  } catch (e) { return '' }
+}
+
+function downloadWorkspace() {
+  try {
+    const xmlText = getXmlText()
+    const blob = new Blob([xmlText], { type: 'application/xml' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'blockly_workspace.xml'
+    document.body.appendChild(a)
+    a.click()
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url) }, 0)
+  } catch {}
+}
+
+// 更稳健的XML解析：优先使用Blockly的解析器，失败则回退到DOMParser，并自动包裹根节点
+function safeParseXmlOrState(text) {
+  let src = (text || '').replace(/^\uFEFF/, '').trim()
+  if (!src) throw new Error('Empty XML text')
+
+  // 如果是序列化的JSON状态，直接返回
+  if (src.startsWith('{')) {
+    try {
+      const state = JSON.parse(src)
+      return { kind: 'state', value: state }
+    } catch {
+      // 继续按XML处理
+    }
+  }
+
+  // 如果缺少<xml>根，但包含<block>，自动包裹
+  const hasXmlTag = /^<\s*xml(\s+[^>]*)?>/i.test(src)
+  if (!hasXmlTag && /<\s*block[\s>]/i.test(src)) {
+    src = `<xml xmlns="https://developers.google.com/blockly/xml">${src}</xml>`
+  }
+
+  // 先尝试Blockly自带解析器
+  try {
+    const textToDom =
+      (Blockly.Xml && Blockly.Xml.textToDom) ||
+      (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.textToDom)
+    if (typeof textToDom === 'function') {
+      const dom = textToDom(src)
+      return { kind: 'xml', value: dom }
+    }
+  } catch (e) {
+    // 继续尝试DOMParser
+  }
+
+  // 回退：修复孤立的&符号并移除非法控制字符后使用DOMParser
+  src = src.replace(/&(?!amp;|lt;|gt;|quot;|apos;)/g, '&amp;')
+  src = src.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(src, 'text/xml')
+  if (doc.getElementsByTagName('parsererror').length) {
+    throw new Error('DOMParser was unable to parse')
+  }
+  return { kind: 'xml', value: doc }
+}
+
+function importXml(xmlText) {
+  try {
+    const parsed = safeParseXmlOrState(xmlText)
+    const clearAndLoad = Blockly.Xml && Blockly.Xml.clearWorkspaceAndLoadFromXml
+    const domToWorkspace = Blockly.Xml && Blockly.Xml.domToWorkspace
+
+    if (parsed.kind === 'state') {
+      // v10+ 工作区序列化加载
+      Blockly.serialization && Blockly.serialization.workspaces && Blockly.serialization.workspaces.load(parsed.value, workspace)
+      return true
+    }
+
+    const xmlDom = parsed.value
+    if (typeof clearAndLoad === 'function') {
+      clearAndLoad(xmlDom, workspace)
+    } else if (typeof domToWorkspace === 'function') {
+      workspace && workspace.clear()
+      domToWorkspace(xmlDom, workspace)
+    } else {
+      throw new Error('XML workspace loader not available')
+    }
+    return true
+  } catch (e) {
+    console.error('Import XML failed:', e, '\nPreview:', String(xmlText || '').slice(0, 200))
+    return false
+  }
+}
+
+// 本地文件导入：读取文本后复用 importXml
+async function handleFileUpload(file) {
+  if (!file) return false
+  try {
+    const content = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = (e) => resolve(e.target.result)
+      reader.onerror = reject
+      reader.readAsText(file)
+    })
+    return importXml(String(content || ''))
+  } catch (e) {
+    console.error('Read file failed:', e)
+    return false
+  }
+}
+
+onMounted(() => {
+  initWorkspace()
+})
+
+onBeforeUnmount(() => {
+  if (workspace) {
+    workspace.dispose()
+    workspace = null
+  }
+})
+
+watch(() => props.initialXml, (newXml) => {
+  if (workspace && newXml) {
+    importXml(newXml)
+  }
+})
+
+// 暴露给父组件调用
+defineExpose({
+  generateCode,
+  clearWorkspace,
+  exportXml,
+  importXml,
+  handleFileUpload,
+  zoomIn,
+  zoomOut,
+  resetZoom,
+  getXmlText,
+  downloadWorkspace,
+})
+</script>
+
+<style scoped>
+.blockly-editor {
+  width: 100%;
+  height: 100%;
+}
+.blockly-workspace {
+  width: 100%;
+  height: calc(100vh - 140px);
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  border-radius: 6px;
+}
+</style>
