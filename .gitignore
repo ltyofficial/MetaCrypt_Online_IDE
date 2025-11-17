@@ -1,0 +1,40 @@
+# 默认忽略根目录所有内容，只保留两个子目录
+/*
+!.gitignore
+!README.md
+!API.md
+!16blockly/
+!ruoyi-vue-flask-master/
+
+# 16blockly 前端构建与依赖产物
+16blockly/node_modules/
+16blockly/dist/
+16blockly/.DS_Store
+16blockly/.env.local
+16blockly/.env.*.local
+16blockly/.cache/
+
+# ruoyi-vue-flask-master 前端子项目构建与依赖产物
+ruoyi-vue-flask-master/owl-ui/node_modules/
+ruoyi-vue-flask-master/owl-ui/dist/
+ruoyi-vue-flask-master/owl-ui/.DS_Store
+ruoyi-vue-flask-master/owl-ui/.cache/
+
+# Python 缓存与临时文件
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+*.pdb
+
+# 环境变量与本地配置
+**/.env
+**/.env.*
+**/.env.local
+**/.env.*.local
+
+# 日志与临时文件
+**/*.log
+**/.idea/
+**/.vscode/
+**/.pytest_cache/

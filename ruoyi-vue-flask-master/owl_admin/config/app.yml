@@ -1,0 +1,15 @@
+owl:
+  name: 'ruoyi-vue-flask'
+  version: '1.0.0'
+  author: 'shaw'
+  host: 'localhost'
+  port: 9001
+  api:
+    version: '/'
+  env: 'dev'
+  profile: ruoyi
+
+token:
+    header: 'Authorization'
+    secret: 'abcdefghijklmnopqrstuvwxyz'
+    expireTime: 30

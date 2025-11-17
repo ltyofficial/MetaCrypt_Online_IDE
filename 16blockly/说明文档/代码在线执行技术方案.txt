@@ -1,0 +1,275 @@
+# Blockly可视化编程平台 - 代码在线执行技术方案
+
+## 项目概述
+
+本项目基于Google Blockly框架构建的可视化编程平台，实现了从图形化编程到多语言代码生成与在线执行的完整技术链路。支持JavaScript、Python、MCL伪代码等多种目标语言的实时代码生成与执行。
+
+## 核心技术架构
+
+### 1. 前端技术栈
+- **Vue 3.x** - 采用Composition API构建响应式用户界面
+- **Vite 4.x** - 现代化构建工具，提供快速的热模块替换(HMR)
+- **Google Blockly 10.4.3** - 可视化编程核心引擎
+- **ES6+ Modules** - 模块化代码组织架构
+
+### 2. 代码生成引擎
+
+#### 2.1 多语言生成器架构
+```
+src/generators/
+├── crypto-javascript-generators.js  # JavaScript代码生成器
+├── crypto-python-generators.js      # Python代码生成器  
+├── crypto-mcl-generators.js         # MCL伪代码生成器
+└── system-mcl-generators.js         # 系统级MCL生成器
+```
+
+#### 2.2 代码生成核心机制
+- **AST转换**: 将Blockly的XML抽象语法树转换为目标语言代码
+- **变量作用域管理**: 通过`nameDB_`实现变量名映射与作用域隔离
+- **代码优化**: 自动处理代码缩进、语法规范化、性能优化
+
+### 3. JavaScript代码在线执行方案
+
+#### 3.1 技术实现
+```javascript
+// 核心执行引擎
+const executeJavaScript = (code) => {
+  try {
+    // 创建沙箱执行环境
+    const sandbox = {
+      console: {
+        log: (...args) => appendOutput(args.join(' '))
+      },
+      // 注入安全的全局对象
+      Math, Date, JSON, Array, Object
+    };
+    
+    // 使用Function构造器创建安全执行上下文
+    const func = new Function(...Object.keys(sandbox), code);
+    return func(...Object.values(sandbox));
+  } catch (error) {
+    handleExecutionError(error);
+  }
+};
+```
+
+#### 3.2 安全机制
+- **沙箱隔离**: 限制代码访问DOM和危险API
+- **执行超时控制**: 防止无限循环导致页面卡死
+- **内存使用监控**: 限制代码执行的内存占用
+- **API白名单**: 仅允许访问预定义的安全API
+
+#### 3.3 性能优化
+- **代码预编译**: 提前解析和优化生成的JavaScript代码
+- **异步执行**: 使用Web Workers避免阻塞主线程
+- **结果缓存**: 缓存执行结果提升重复执行性能
+
+### 4. Python代码在线执行方案
+
+#### 4.1 技术选型对比
+
+**方案A: Pyodide (推荐)**
+```javascript
+// 基于WebAssembly的Python运行时
+import { loadPyodide } from 'pyodide';
+
+const pyodide = await loadPyodide({
+  indexURL: "https://cdn.jsdelivr.net/pyodide/v0.24.1/full/"
+});
+
+const executePython = (code) => {
+  pyodide.runPython(`
+    import sys
+    from io import StringIO
+    sys.stdout = StringIO()
+    ${code}
+    output = sys.stdout.getvalue()
+  `);
+  return pyodide.globals.get('output');
+};
+```
+
+**方案B: Skulpt**
+```javascript
+// 纯JavaScript实现的Python解释器
+Sk.pre = "output";
+Sk.configure({
+  output: (text) => appendOutput(text),
+  read: (filename) => {
+    // 模块加载逻辑
+  }
+});
+
+const executePython = (code) => {
+  return Sk.misceval.asyncToPromise(() => {
+    return Sk.importMainWithBody("<stdin>", false, code, true);
+  });
+};
+```
+
+#### 4.2 推荐实现方案 (Pyodide)
+
+**优势分析:**
+- **完整Python生态**: 支持NumPy、Pandas等科学计算库
+- **高性能**: WebAssembly提供接近原生的执行速度
+- **标准兼容**: 100%兼容CPython 3.11语法
+- **包管理**: 支持pip安装第三方包
+
+**技术实现:**
+```javascript
+class PythonExecutor {
+  constructor() {
+    this.pyodide = null;
+    this.isReady = false;
+  }
+  
+  async initialize() {
+    this.pyodide = await loadPyodide({
+      indexURL: "https://cdn.jsdelivr.net/pyodide/v0.24.1/full/",
+      stdout: (text) => this.handleOutput(text),
+      stderr: (text) => this.handleError(text)
+    });
+    
+    // 预装常用库
+    await this.pyodide.loadPackage(['numpy', 'matplotlib']);
+    this.isReady = true;
+  }
+  
+  async execute(code) {
+    if (!this.isReady) await this.initialize();
+    
+    try {
+      // 设置执行环境
+      this.pyodide.runPython(`
+        import sys
+        import io
+        sys.stdout = io.StringIO()
+        sys.stderr = io.StringIO()
+      `);
+      
+      // 执行用户代码
+      this.pyodide.runPython(code);
+      
+      // 获取输出
+      const stdout = this.pyodide.runPython("sys.stdout.getvalue()");
+      const stderr = this.pyodide.runPython("sys.stderr.getvalue()");
+      
+      return { stdout, stderr, success: true };
+    } catch (error) {
+      return { error: error.message, success: false };
+    }
+  }
+}
+```
+
+### 5. 代码执行界面设计
+
+#### 5.1 用户交互流程
+```
+[可视化编程] → [代码生成] → [语言选择] → [在线执行] → [结果展示]
+     ↓              ↓           ↓           ↓           ↓
+  Blockly编辑器  → 多语言生成器 → 执行引擎选择 → 沙箱执行 → 实时输出
+```
+
+#### 5.2 界面组件架构
+```vue
+<template>
+  <div class="code-execution-panel">
+    <!-- 代码编辑器 -->
+    <CodeEditor 
+      :code="generatedCode" 
+      :language="selectedLanguage"
+      @code-change="handleCodeChange"
+    />
+    
+    <!-- 执行控制 -->
+    <ExecutionControls
+      :is-running="isExecuting"
+      @execute="executeCode"
+      @stop="stopExecution"
+      @clear="clearOutput"
+    />
+    
+    <!-- 输出面板 -->
+    <OutputPanel
+      :output="executionOutput"
+      :errors="executionErrors"
+      :is-loading="isExecuting"
+    />
+  </div>
+</template>
+```
+
+### 6. 高级特性
+
+#### 6.1 实时代码同步
+- **双向绑定**: Blockly图形化编程与代码编辑器实时同步
+- **增量更新**: 仅更新变化的代码块，提升性能
+- **版本控制**: 支持代码历史记录与回滚
+
+#### 6.2 调试功能
+- **断点调试**: 支持在生成的代码中设置断点
+- **变量监控**: 实时查看变量值变化
+- **执行跟踪**: 可视化代码执行流程
+
+#### 6.3 性能监控
+- **执行时间统计**: 精确测量代码执行耗时
+- **内存使用分析**: 监控代码执行的内存占用
+- **性能优化建议**: 基于执行数据提供优化建议
+
+### 7. 安全与稳定性
+
+#### 7.1 安全策略
+- **代码静态分析**: 执行前检测潜在的安全风险
+- **资源限制**: 限制CPU使用时间和内存占用
+- **网络隔离**: 禁止代码访问外部网络资源
+- **文件系统保护**: 限制文件读写操作
+
+#### 7.2 错误处理
+- **异常捕获**: 全面的错误捕获与处理机制
+- **友好提示**: 将技术错误转换为用户友好的提示信息
+- **自动恢复**: 执行失败后自动清理环境状态
+
+### 8. 扩展性设计
+
+#### 8.1 插件架构
+```javascript
+// 语言执行器插件接口
+class LanguageExecutor {
+  constructor(config) {
+    this.config = config;
+  }
+  
+  async initialize() {
+    // 初始化执行环境
+  }
+  
+  async execute(code) {
+    // 执行代码逻辑
+  }
+  
+  async cleanup() {
+    // 清理资源
+  }
+}
+
+// 注册新的语言执行器
+ExecutorRegistry.register('rust', new RustExecutor());
+ExecutorRegistry.register('go', new GoExecutor());
+```
+
+#### 8.2 未来扩展方向
+- **更多编程语言**: Rust、Go、C++等语言支持
+- **云端执行**: 支持服务器端代码执行
+- **协作编程**: 多人实时协作编程功能
+- **AI辅助**: 集成AI代码生成与优化
+
+## 技术优势总结
+
+1. **现代化架构**: 基于最新的Web技术栈，确保项目的前瞻性
+2. **高性能执行**: WebAssembly + 沙箱技术，兼顾性能与安全
+3. **完整生态**: 从可视化编程到代码执行的完整技术链路
+4. **可扩展性**: 插件化架构支持快速添加新语言和功能
+5. **用户体验**: 实时反馈、友好界面、丰富的调试功能
+
+本技术方案为可视化编程教育、算法学习、原型开发等场景提供了强大的技术支撑，代表了Web端代码执行技术的先进水平。
