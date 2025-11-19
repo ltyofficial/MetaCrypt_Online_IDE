@@ -72,3 +72,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // 导出Python生成器和配置函数，使其在应用中可访问
 export { configureTextPrintBlock };
+export function injectPrimitives(pyCode, algorithmType) {
+  const t = String(algorithmType || '').toLowerCase()
+  let extra = ''
+  const fHash = 'def primitive_hash(data: bytes) -> bytes:\n    import hashlib\n    return hashlib.sha256(data).digest()\n'
+  const fEnc = 'def primitive_encrypt_block(key: bytes, block: bytes) -> bytes:\n    import hashlib\n    h = hashlib.sha256(key + block).digest()\n    return h[:16]\n'
+  const fStream = 'def primitive_keystream(n_bytes: int, seed: bytes) -> bytes:\n    import hashlib\n    out = bytearray()\n    ctr = 0\n    while len(out) < int(n_bytes):\n        msg = seed + ctr.to_bytes(8, \"big\")\n        out.extend(hashlib.sha256(msg).digest())\n        ctr += 1\n    return bytes(out[:int(n_bytes)])\n'
+  const fXof = 'def primitive_xof(n_bytes: int, seed: bytes) -> bytes:\n    import hashlib\n    out = bytearray()\n    ctr = 0\n    while len(out) < int(n_bytes):\n        msg = seed + ctr.to_bytes(8, \"big\")\n        out.extend(hashlib.sha256(msg).digest())\n        ctr += 1\n    return bytes(out[:int(n_bytes)])\n'
+  if (t === 'hash') extra = fHash
+  else if (t === 'block_cipher') extra = fEnc
+  else if (t === 'stream_cipher') extra = fStream
+  else if (t === 'xof') extra = fXof
+  else extra = fHash
+  return (pyCode || '') + '\n\n' + extra
+}

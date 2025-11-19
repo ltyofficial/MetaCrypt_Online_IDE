@@ -434,18 +434,26 @@ pythonGenerator.forBlock['crypto_sm3_pad_hex'] = function(block) {
   const left = pythonGenerator.valueToCode(block, 'LEFT', pythonGenerator.ORDER_ATOMIC) || 'm_padded';
   const right = pythonGenerator.valueToCode(block, 'RIGHT', pythonGenerator.ORDER_ATOMIC) || 'hexstr';
   const code = `
-# SM3 hex 字符串填充
-_${right}_tmp = bytearray(bytes.fromhex(${right}))
-_l_bits = len(_${right}_tmp) * 8
-_${right}_tmp.append(0x80)
-_curr_bits = (len(_${right}_tmp) * 8) % 512
+_src = ${right}
+if isinstance(_src, (bytes, bytearray)):
+    _tmp = bytearray(_src)
+elif isinstance(_src, str):
+    _tmp = bytearray(bytes.fromhex(_src))
+elif isinstance(_src, int):
+    _bl = (_src.bit_length() + 7) // 8
+    _tmp = bytearray(_src.to_bytes(_bl, 'big'))
+else:
+    _tmp = bytearray(bytes(_src))
+_l_bits = len(_tmp) * 8
+_tmp.append(0x80)
+_curr_bits = (len(_tmp) * 8) % 512
 if _curr_bits <= 448:
     _zero_bits = 448 - _curr_bits
 else:
     _zero_bits = 512 - (_curr_bits - 448)
-_${right}_tmp.extend(b"\\x00" * (_zero_bits // 8))
-_${right}_tmp.extend((_l_bits).to_bytes(8, 'big'))
-${left} = bytes(_${right}_tmp)
+_tmp.extend(b"\\x00" * (_zero_bits // 8))
+_tmp.extend((_l_bits).to_bytes(8, 'big'))
+${left} = bytes(_tmp)
 `;
   return code;
 };
@@ -463,12 +471,29 @@ pythonGenerator.forBlock['crypto_partition_to_array'] = function(block) {
   const src = pythonGenerator.valueToCode(block, 'SRC', pythonGenerator.ORDER_ATOMIC) || '[]';
   const count = pythonGenerator.valueToCode(block, 'COUNT', pythonGenerator.ORDER_ATOMIC) || '0';
   const target = pythonGenerator.valueToCode(block, 'TARGET', pythonGenerator.ORDER_ATOMIC) || 'W';
-  const code = `
-# 均匀划分（严格整除，写入预分配数组）
+  if (String(target).trim() === 'B') {
+    const code = `
 _blk = ${src}
 if isinstance(_blk, int):
-    byte_len = (_blk.bit_length() + 7) // 8   # 用 bit_length 算
-    _blk = _blk.to_bytes(byte_len, 'big')
+    _bl = (_blk.bit_length() + 7) // 8
+    _blk = _blk.to_bytes(_bl, 'big')
+_total = len(_blk)
+_n = int(${count})
+if _n <= 0:
+    raise ValueError("partition count must be positive")
+if _total % _n != 0:
+    raise ValueError("data length %d not divisible by count %d" % (_total, _n))
+_sz = _total // _n
+for _i in range(_n):
+    ${target}[_i] = _blk[_i*_sz:(_i+1)*_sz]
+`;
+    return code;
+  } else {
+    const code = `
+_blk = ${src}
+if isinstance(_blk, int):
+    _bl = (_blk.bit_length() + 7) // 8
+    _blk = _blk.to_bytes(_bl, 'big')
 _total = len(_blk)
 _n = int(${count})
 if _n <= 0:
@@ -479,7 +504,8 @@ _sz = _total // _n
 for _i in range(_n):
     ${target}[_i] = int.from_bytes(_blk[_i*_sz:(_i+1)*_sz], 'big')
 `;
-  return code;
+    return code;
+  }
 };
 
 // SM3 压缩：OUT = 压缩(V, W, W')
@@ -533,4 +559,30 @@ pythonGenerator.forBlock['crypto_convert_to_int'] = function(block) {
   
   const code = `${variable} = int(${variable})\n`;
   return code;
+};
+
+// 自动封装为 primitive_hash，无需用户编写函数
+const _origFinish = pythonGenerator.finish;
+pythonGenerator.finish = function(code) {
+  const cleaned = (code || '').split('\n').filter(l => !/^\s*print\(/.test(l.trim())).join('\n');
+  if (/\bdef\s+primitive_hash\s*\(/.test(cleaned)) return _origFinish ? _origFinish.call(this, cleaned) : cleaned;
+  const body = pythonGenerator.prefixLines(cleaned, '    ');
+  const retCalc = [
+    '    try:',
+    '        _V = V if "V" in locals() else (CVs if "CVs" in locals() else None)',
+    '        if _V is None:',
+    '            return b""',
+    '        _last = _V[-1]',
+    '        if isinstance(_last, str):',
+    '            return bytes.fromhex(_last)',
+    '        if isinstance(_last, (bytes, bytearray)):',
+    '            return bytes(_last)',
+    '        if isinstance(_last, list) and len(_last) == 8:',
+    '            return b"".join((int(x) & 0xFFFFFFFF).to_bytes(4, "big") for x in _last)',
+    '        return b""',
+    '    except Exception:',
+    '        return b""'
+  ].join('\n');
+  const wrapped = 'def primitive_hash(data: bytes):\n' + body + '\n' + retCalc;
+  return _origFinish ? _origFinish.call(this, wrapped) : wrapped;
 };

@@ -21,7 +21,12 @@ CREATE TABLE `sys_randomness_task` (
   `n_bits` int NULL COMMENT '每序列位数',
   `m_seq` int NULL COMMENT '序列数',
   `result_json` longtext NULL COMMENT '测试结果(序列化JSON字符串)',
-  `error` varchar(512) NULL COMMENT '错误信息'
+  `error` varchar(512) NULL COMMENT '错误信息',
+  `alpha` decimal(6,5) NULL COMMENT '显著性水平',
+  `failed_tests` int NULL COMMENT '未通过测试数量',
+  `total_tests` int NULL COMMENT '测试总数',
+  `evaluated_tests` int NULL COMMENT '参与统计的测试数',
+  `pass_rate` decimal(6,5) NULL COMMENT '通过率'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='随机性测试任务表';
 
 ALTER TABLE `sys_randomness_task`

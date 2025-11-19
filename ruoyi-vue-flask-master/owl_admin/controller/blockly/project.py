@@ -53,6 +53,14 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
             meta_json = json.dumps(dto.metadata, ensure_ascii=False)
         except Exception:
             meta_json = None
+    algo = None
+    try:
+        if isinstance(dto.metadata, dict):
+            a = dto.metadata.get('algorithm_type')
+            if isinstance(a, str) and a:
+                algo = a
+    except Exception:
+        algo = None
 
     try:
         # 判断是否存在记录
@@ -71,7 +79,8 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
                         python_code=:py,
                         js_code=:js,
                         mcl_code=:mcl,
-                        metadata=:meta
+                        metadata=:meta,
+                        algorithm_type=:algo
                     WHERE project_id=:pid
                 '''),
                 {
@@ -81,6 +90,7 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
                     'js': dto.js_code,
                     'mcl': dto.mcl_code,
                     'meta': meta_json,
+                    'algo': algo,
                     'pid': dto.project_id,
                 }
             )
@@ -89,8 +99,8 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
             db.session.execute(
                 text('''
                     INSERT INTO sys_user_project
-                    (project_id, user_id, create_time, update_time, python_code, js_code, mcl_code, metadata)
-                    VALUES (:pid, :uid, :ct, :ut, :py, :js, :mcl, :meta)
+                    (project_id, user_id, create_time, update_time, python_code, js_code, mcl_code, metadata, algorithm_type)
+                    VALUES (:pid, :uid, :ct, :ut, :py, :js, :mcl, :meta, :algo)
                 '''),
                 {
                     'pid': dto.project_id,
@@ -101,6 +111,7 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
                     'js': dto.js_code,
                     'mcl': dto.mcl_code,
                     'meta': meta_json,
+                    'algo': algo,
                 }
             )
 
@@ -139,7 +150,16 @@ def blockly_project_get(projectId: str) -> AjaxResponse:
         ).mappings().fetchone()
 
         if not row:
-            return AjaxResponse.from_error(msg='未找到项目或无访问权限')
+            data = {
+                'project_id': projectId,
+                'python_code': None,
+                'js_code': None,
+                'mcl_code': None,
+                'metadata': {},
+                'create_time': None,
+                'update_time': None,
+            }
+            return AjaxResponse.from_success(msg='未找到记录，返回默认数据', data=data)
 
         meta = None
         if row.get('metadata') is not None:

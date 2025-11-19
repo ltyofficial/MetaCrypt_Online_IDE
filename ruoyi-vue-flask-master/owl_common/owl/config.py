@@ -82,7 +82,8 @@ class OwlConfigLoader(object):
         owl_config = self._raw_data.get("owl",{})
         host = owl_config.get("host","127.0.0.1")
         port = owl_config.get("port",9000)
-        config.update({"SERVER_NAME":f"{host}:{port}"})
+        # 使用 SERVER_HOST/SERVER_PORT，避免 SERVER_NAME 触发严格 Host 匹配导致 404
+        config.update({"SERVER_HOST": host, "SERVER_PORT": port})
         config = DictUtil.upper_key(config)
         app.config.update(config)
     

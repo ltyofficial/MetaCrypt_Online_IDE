@@ -21,7 +21,7 @@
           <div class="tbody" v-else>
             <div class="row" v-for="item in items" :key="item.projectId">
               <span class="cell name">{{ item.name }}</span>
-              <span class="cell type">{{ languageLabel(item.language) }}</span>
+              <span class="cell type">{{ algoLabel(item._algorithmType) }}</span>
               <span class="cell status">已保存</span>
               <span class="cell actions">
                 <button class="action" @click="openProject(item)">打开</button>
@@ -81,7 +81,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { getToken } from '@/utils/auth'
-import { listProjects, renameProject, deleteProject } from '@/api/blockly/project'
+import { listProjects, renameProject, deleteProject, getProject } from '@/api/blockly/project'
 import { startRandomnessAdapter, suggestAdapter } from '@/api/blockly/randomness'
 import router from '@/router'
 
@@ -111,6 +111,15 @@ function languageLabel(lang) {
   return lang || '未知'
 }
 
+function algoLabel(t) {
+  if (!t || t === 'unknown') return '未知算法'
+  if (t === 'hash') return '哈希'
+  if (t === 'block_cipher') return '分组密码'
+  if (t === 'stream_cipher') return '流密码'
+  if (t === 'xof') return 'XOF'
+  return t
+}
+
 async function fetchProjects() {
   if (!isLoggedIn.value) return
   loading.value = true
@@ -118,7 +127,17 @@ async function fetchProjects() {
   try {
     const res = await listProjects()
     if (res && res.code === 200) {
-      items.value = Array.isArray(res.data) ? res.data : []
+      const base = Array.isArray(res.data) ? res.data : []
+      items.value = base.map(it => ({ ...it, _algorithmType: 'unknown' }))
+      try {
+        const metas = await Promise.all(items.value.map(it => getProject(it.projectId).catch(() => null)))
+        metas.forEach((gp, idx) => {
+          if (gp && gp.code === 200 && gp.data && gp.data.metadata) {
+            const a = gp.data.metadata.algorithm_type
+            if (a) items.value[idx]._algorithmType = a
+          }
+        })
+      } catch {}
     } else {
       error.value = '加载失败'
     }
@@ -184,10 +203,18 @@ async function openRandomnessModal(item) {
   modalLoading.value = true
   form.value = { adapter: 'auto', primitive: '', seedHex: '', nBits: 1000000, mSeq: 10 }
   try {
-    const res = await suggestAdapter(item.projectId)
-    if (res && res.code === 200 && res.data) {
-      algorithmType.value = res.data.algorithmType || 'unknown'
-      form.value.adapter = res.data.adapterSuggested || 'auto'
+    const gp = await getProject(item.projectId)
+    if (gp && gp.code === 200 && gp.data && gp.data.metadata) {
+      const meta = gp.data.metadata || {}
+      if (meta.algorithm_type) algorithmType.value = meta.algorithm_type
+      if (meta.primitive) form.value.primitive = meta.primitive
+    }
+    if (!algorithmType.value || algorithmType.value === 'unknown') {
+      const res = await suggestAdapter(item.projectId)
+      if (res && res.code === 200 && res.data) {
+        algorithmType.value = res.data.algorithmType || 'unknown'
+        form.value.adapter = res.data.adapterSuggested || 'auto'
+      }
     }
   } catch {
     modalError.value = '无法获取适配器建议，您可手动选择'
@@ -201,24 +228,27 @@ async function submitRandomness() {
   modalError.value = ''
   const f = form.value
   if (!f.primitive || !f.primitive.trim()) { modalError.value = '请输入原语函数名'; return }
-  if (!Number.isFinite(+f.nBits) || +f.nBits <= 0) { modalError.value = '请输入有效的位数'; return }
+  if (!Number.isFinite(+f.nBits) || +f.nBits < 20000) { modalError.value = '位数至少为 20000'; return }
   if (!Number.isFinite(+f.mSeq) || +f.mSeq < 1) { modalError.value = '序列数至少为 1'; return }
+  if (f.seedHex && !/^((0x)?[0-9a-fA-F]+)$/.test(f.seedHex.trim())) { modalError.value = '种子必须为十六进制'; return }
   try {
     testing.value = true
     const payload = {
-      project_id: selectedProjectId.value,
+      projectId: selectedProjectId.value,
       adapter: f.adapter || 'auto',
-      primitive: f.primitive.trim(),
-      seed_hex: f.seedHex ? f.seedHex.trim() : undefined,
-      n_bits: +f.nBits,
-      m_seq: +f.mSeq
+      primitive: (f.primitive && f.primitive.trim()) || (algorithmType.value === 'block_cipher' ? 'primitive_encrypt_block' : (algorithmType.value === 'stream_cipher' ? 'primitive_keystream' : (algorithmType.value === 'xof' ? 'primitive_xof' : 'primitive_hash'))),
+      seedHex: f.seedHex ? f.seedHex.trim() : undefined,
+      nBits: +f.nBits,
+      mSeq: +f.mSeq
     }
     const res = await startRandomnessAdapter(payload)
     if (res && res.code === 200 && res.data && res.data.jobId) {
       localStorage.setItem('randomness-job-id', res.data.jobId)
       localStorage.setItem('randomness-project-id', selectedProjectId.value)
+      const startedCN = new Date().toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+      localStorage.setItem('randomness-job-started-at', startedCN)
       showModal.value = false
-      router.push('/blockly/tasks')
+      router.push('/tasks/index')
     } else {
       modalError.value = res?.msg || '测试任务启动失败'
     }
@@ -245,8 +275,12 @@ onMounted(fetchProjects)
 .notice { margin-top:8px; color:#909399; }
 .table { margin-top:16px; border:1px solid #ebeef5; border-radius:12px; overflow:hidden; }
 .thead { display:grid; grid-template-columns: 2fr 1fr 1fr 1fr; background:#f5f7fa; padding:10px; }
+.thead span:nth-child(4) { text-align:center; }
 .tbody { padding:10px 12px; color:#909399; }
 .row { display:grid; grid-template-columns: 2fr 1fr 1fr 1fr; align-items:center; padding:8px 0; border-top:1px solid #ebeef5; }
+.row .actions { display:flex; gap:8px; justify-content:center; }
+.action { height:28px; padding:0 12px; border-radius:8px; border:1px solid #dcdfe6; background:#fff; color:#303133; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; justify-content:center; }
+.action.danger { border-color:#b91c1c; color:#b91c1c; }
 .row:first-child { border-top:none; }
 .cell { padding:0 4px; }
 .name { color:#303133; }

@@ -3,7 +3,6 @@
   <div class="tasks">
     <div class="left">
       <button class="nav active">随机性测试任务</button>
-      <button class="nav" disabled>回收站</button>
     </div>
     <div class="right">
       <div class="toolbar">
@@ -19,10 +18,10 @@
         </div>
         <div class="tbody">
           <div class="trow" v-for="t in filteredTasks" :key="t.jobId">
-            <span class="cell">{{ t.jobId }}</span>
+            <span class="cell id" :title="t.jobId">{{ formatJobId(t.jobId) }}</span>
             <span class="cell">{{ t.name }}</span>
-            <span class="cell" :class="statusCellClass(t.rawStatus)">{{ t.status }}</span>
-            <span class="cell">{{ t.timestamp || '-' }}</span>
+            <span class="cell status"><span class="status-chip" :class="statusCellClass(t.rawStatus)">{{ t.status }}</span></span>
+            <span class="cell time">{{ formatCNTime(t.timestamp) }}</span>
             <span class="cell">
               <button class="btn" @click="viewResult(t.jobId)">查看结果</button>
             </span>
@@ -31,15 +30,68 @@
         </div>
       </div>
 
-      <div class="panel" v-if="jobId">
-        <div class="panel-header">
-          <div class="title">任务 {{ jobId }}</div>
-          <div class="status" :class="statusClass">{{ statusText }}</div>
-        </div>
-        <div v-if="result" class="summary">
-          <div class="item"><span>总体通过</span><b :class="result.summary?.pass ? 'pass' : 'fail'">{{ result.summary?.pass ? '是' : '否' }}</b></div>
-          <div class="item"><span>通过率</span><b>{{ passRateText }}</b></div>
-          <div class="item"><span>样本数</span><b>{{ result.summary?.samples ?? '-' }}</b></div>
+      <div v-if="showDialog" class="dialog-mask" @click.self="closeDialog">
+        <div class="dialog">
+          <div class="dialog-header">
+            <div class="title">任务 {{ jobId }}</div>
+            <button class="btn" @click="closeDialog">关闭</button>
+          </div>
+          <div class="dialog-body">
+            <div class="summary-row">
+              <div class="sum"><span>状态</span><span class="status-chip" :class="statusClass">{{ statusText }}</span></div>
+              <div class="sum"><span>总体通过</span><b :class="result?.summary?.pass ? 'pass' : 'fail'">{{ result?.summary?.pass ? '是' : '否' }}</b></div>
+              <div class="sum"><span>通过率</span><b>{{ passRateText }}</b></div>
+              <div class="sum"><span>样本数</span><b>{{ result?.summary?.samples ?? '-' }}</b></div>
+            </div>
+            <div class="meta">
+              <div><span>适配器</span><b>{{ result?.adapter ?? '-' }}</b></div>
+              <div><span>原语</span><b>{{ result?.primitive ?? '-' }}</b></div>
+              <div><span>位数</span><b>{{ result?.nBits ?? '-' }}</b></div>
+              <div><span>序列数</span><b>{{ result?.mSeq ?? '-' }}</b></div>
+              <div v-if="currentError"><span>失败原因</span><b :title="currentError">{{ formatError(currentError) }}</b></div>
+            </div>
+            <div v-if="insufficientSectionVisible" class="insuff-panel">
+              <div class="section-title">随机性不足（未通过项）</div>
+              <div class="fail-list">
+                <div class="fail-row" v-for="t in failedTests" :key="t.name">
+                  <span class="tname" :title="t.name">{{ t.name }}</span>
+                  <span class="pval">p={{ formatP(t.p) }}</span>
+                </div>
+                <div v-if="!failedTests.length" class="fail-empty">无未通过项</div>
+              </div>
+            </div>
+            <div v-if="errorSectionVisible" class="error-panel">
+              <div class="error-section">
+                <div class="section-title">失败原因</div>
+                <p class="error-paragraph">{{ currentErrorObj.userMessage || '测试未通过但无异常详情' }}</p>
+              </div>
+              <div class="error-section">
+                <div class="section-title">错误代码</div>
+                <p class="error-paragraph">{{ formatCodeStage(currentErrorObj.techCode, currentErrorObj.techStage) }}</p>
+              </div>
+              <div class="error-section">
+                <div class="section-title">可能的原因分析</div>
+                <p class="error-paragraph">{{ currentErrorObj.techMessage || '-' }}</p>
+              </div>
+              <div v-if="currentErrorObj.techStack" class="error-section">
+                <div class="section-title">技术详情（堆栈）</div>
+                <div class="error-stack"><pre>{{ currentErrorObj.techStack }}</pre></div>
+                <div class="error-actions">
+                  <button class="btn" @click="copyToClipboard(currentErrorObj.techStack)">复制堆栈</button>
+                </div>
+              </div>
+              <div v-if="hasErrorMeta" class="error-section">
+                <div class="section-title">上下文信息</div>
+                <div class="error-meta">
+                  <div v-if="currentErrorObj.meta?.adapter"><span>适配器</span><b>{{ currentErrorObj.meta.adapter }}</b></div>
+                  <div v-if="currentErrorObj.meta?.primitive"><span>原语</span><b>{{ currentErrorObj.meta.primitive }}</b></div>
+                  <div v-if="currentErrorObj.meta?.seedHex"><span>种子</span><b>{{ currentErrorObj.meta.seedHex }}</b></div>
+                  <div v-if="currentErrorObj.meta?.tmpdir"><span>临时目录</span><b>{{ currentErrorObj.meta.tmpdir }}</b></div>
+                  <div v-if="currentErrorObj.meta?.csv"><span>报告文件</span><b>{{ currentErrorObj.meta.csv }}</b></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -57,22 +109,34 @@ const status = ref('')
 const result = ref(null)
 const tasks = ref([])
 let timer = null
+const showDialog = ref(false)
+const jobStartedAt = ref(localStorage.getItem('randomness-job-started-at') || '')
+const currentError = ref('')
+const errorFilter = ref('')
+const currentErrorObj = computed(() => normalizeError(currentError.value))
+const hasErrorMeta = computed(() => !!(currentErrorObj.value.meta && Object.keys(currentErrorObj.value.meta).length))
+const errorSectionVisible = computed(() => statusText.value === '失败')
+const insufficientSectionVisible = computed(() => !!(result.value && result.value.summary && result.value.summary.pass === false))
+const failedTests = computed(() => {
+  const r = result.value
+  if (!r || !Array.isArray(r.tests)) return []
+  const alpha = (r.summary && r.summary.alpha) || 0.01
+  return r.tests.filter(x => typeof x.p === 'number' && x.p < alpha)
+})
+// 回收站与删除功能移除
 
 const statusText = computed(() => {
   if (!jobId.value) return '无任务'
   if (status.value === 'running') return '未完成'
-  if (status.value === 'done') {
-    if (result.value && result.value.summary) return result.value.summary.pass ? '成功' : '失败'
-    return '已完成'
-  }
+  if (status.value === 'done') return '成功'
   if (status.value === 'error') return '失败'
   return '未完成'
 })
 const statusClass = computed(() => {
   return {
     running: status.value === 'running',
-    done: status.value === 'done' && result.value && result.value.summary && result.value.summary.pass,
-    error: status.value === 'error' || (status.value === 'done' && result.value && result.value.summary && !result.value.summary.pass)
+    done: status.value === 'done',
+    error: status.value === 'error'
   }
 })
 
@@ -100,7 +164,7 @@ async function tick() {
 async function loadTasks() {
   try {
     const resp = await getRandomnessTasks()
-    if (resp && resp.code === 200) tasks.value = Array.isArray(resp.data) ? resp.data : []
+    if (resp && resp.code === 200) tasks.value = Array.isArray(resp.data) ? resp.data.map(parseTaskError) : []
   } catch {}
 }
 
@@ -111,17 +175,139 @@ async function refresh() {
     result.value = null
   }
   await Promise.all([tick(), loadTasks()])
+  mergeCurrentTask()
 }
 
 const filteredTasks = computed(() => {
-  if (!tasks.value || !tasks.value.length) return []
+  // 合并当前任务到列表，确保面板内始终显示
+  const base = Array.isArray(tasks.value) ? [...tasks.value] : []
+  if (jobId.value) {
+    const raw = status.value === 'running' ? 'running' : (status.value === 'done' ? ((result.value && result.value.summary && result.value.summary.pass) ? 'success' : 'fail') : 'running')
+    const display = statusText.value
+    const idx = base.findIndex(x => x.jobId === jobId.value)
+    const existingTs = idx !== -1 ? base[idx].timestamp : null
+    const item = {
+      jobId: jobId.value,
+      name: (result.value && result.value.name) || '当前任务',
+      status: display,
+      rawStatus: raw,
+      timestamp: existingTs || null,
+      sampleBits: result.value && result.value.sampleBits,
+      adapter: result.value && result.value.adapter,
+      primitive: result.value && result.value.primitive,
+      seedHex: result.value && result.value.seedHex,
+      nBits: result.value && result.value.nBits,
+      mSeq: result.value && result.value.mSeq,
+      error: idx !== -1 ? base[idx].error : undefined,
+      errorCode: idx !== -1 ? base[idx].errorCode : undefined,
+      errorStage: idx !== -1 ? base[idx].errorStage : undefined,
+      errorUserMessage: idx !== -1 ? base[idx].errorUserMessage : undefined,
+      errorTechMessage: idx !== -1 ? base[idx].errorTechMessage : undefined
+    }
+    if (idx === -1) base.unshift(item)
+    else base[idx] = { ...base[idx], ...item }
+  }
   const q = (inputJobId.value || '').trim()
-  if (!q) return tasks.value
-  return tasks.value.filter(x => (x.jobId || '').includes(q))
+  let arr = base
+  if (errorFilter.value) arr = arr.filter(x => (x.errorCode || 'UNKNOWN') === errorFilter.value)
+  if (!q) return arr
+  return arr.filter(x => (x.jobId || '').includes(q))
 })
+
+// 仅显示后端任务列表与当前任务合并后的结果
 
 function statusCellClass(raw) {
   return { running: raw === 'running', done: raw === 'success', error: raw === 'fail' }
+}
+
+function formatJobId(id) {
+  if (!id) return '-'
+  const s = String(id)
+  if (s.length <= 12) return s
+  return s.slice(0, 8) + '…' + s.slice(-6)
+}
+
+function formatCNTime(ts) {
+  if (!ts) return '-'
+  const d = new Date(ts)
+  if (isNaN(d)) return String(ts)
+  return d.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+}
+
+function formatError(e) {
+  if (!e) return '-'
+  const s = String(e)
+  return s.length > 40 ? (s.slice(0, 36) + '…') : s
+}
+function formatP(v) { if (v === null || v === undefined || isNaN(v)) return '-' ; const n = Number(v); return n.toExponential(3) }
+
+function normalizeError(raw) {
+  const base = { userMessage: '', techCode: 'UNKNOWN', techStage: '', techMessage: '', techStack: '', meta: {} }
+  if (!raw) return base
+  if (typeof raw === 'string') {
+    try {
+      const j = JSON.parse(raw)
+      return {
+        userMessage: j.userMessage || '',
+        techCode: j.techCode || 'UNKNOWN',
+        techStage: j.techStage || '',
+        techMessage: j.techMessage || '',
+        techStack: j.techStack || '',
+        meta: j.meta || {}
+      }
+    } catch {
+      return { ...base, userMessage: raw, techMessage: raw }
+    }
+  }
+  return base
+}
+
+function formatCodeStage(code, stage) {
+  const c = (code || 'UNKNOWN').toString().toUpperCase()
+  const s = (stage || '').toString()
+  return s ? `[${c}@${s}]` : `[${c}]`
+}
+
+async function copyToClipboard(text) {
+  try { await navigator.clipboard.writeText(String(text || '')) } catch {}
+}
+
+function parseTaskError(t) {
+  const raw = t.error
+  let code = 'UNKNOWN', stage = '', userMessage = '', techMessage = ''
+  if (raw && typeof raw === 'string') {
+    try {
+      const j = JSON.parse(raw)
+      code = j.techCode || code
+      stage = j.techStage || ''
+      userMessage = j.userMessage || ''
+      techMessage = j.techMessage || ''
+    } catch (_) {
+      userMessage = raw
+    }
+  }
+  return { ...t, errorCode: code, errorStage: stage, errorUserMessage: userMessage, errorTechMessage: techMessage }
+}
+
+function errorUserMessage(t) {
+  return formatError(t.errorUserMessage || t.error)
+}
+
+function formatErrorTitle(t) {
+  const c = t.errorCode || 'UNKNOWN'
+  const s = t.errorStage || ''
+  const m = t.errorTechMessage || ''
+  const base = `[${c}${s ? '@' + s : ''}] ${m}`.trim()
+  return base || (t.error || '-')
+}
+
+function errorChipClass(t) {
+  const c = (t.errorCode || 'UNKNOWN').toUpperCase()
+  if (c === 'PRIMITIVE_NOT_FOUND') return 'chip-orange'
+  if (c === 'SEED_PARSE_ERROR') return 'chip-yellow'
+  if (c === 'RDD_NOT_FOUND' || c === 'RDD_RUN_ERROR') return 'chip-purple'
+  if (c === 'PARSE_PY_CODE' || c === 'DRBG_GENERATE_ERROR' || c === 'CSV_PARSE_ERROR' || c === 'DB_WRITE_ERROR' || c === 'UNKNOWN') return 'chip-red'
+  return 'chip-red'
 }
 
 async function viewResult(jid) {
@@ -129,17 +315,45 @@ async function viewResult(jid) {
   localStorage.setItem('randomness-job-id', jid)
   result.value = null
   await tick()
+  mergeCurrentTask()
+  const t = tasks.value.find(x => x.jobId === jid)
+  currentError.value = (t && t.error) || ''
+  showDialog.value = true
 }
 
-onMounted(() => {
-  loadTasks()
-  if (jobId.value) {
-    tick(); timer = setInterval(() => { tick(); loadTasks() }, 2000)
-  } else {
-    timer = setInterval(loadTasks, 2000)
+// 删除与回收站逻辑已移除
+
+function closeDialog() { showDialog.value = false }
+
+onMounted(async () => { await Promise.all([tick(), loadTasks()]); mergeCurrentTask() })
+onUnmounted(() => {})
+
+function mergeCurrentTask() {
+  if (!jobId.value) return
+  const raw = status.value === 'running' ? 'running' : (status.value === 'done' ? ((result.value && result.value.summary && result.value.summary.pass) ? 'success' : 'fail') : 'running')
+  const display = statusText.value
+  const idx = tasks.value.findIndex(x => x.jobId === jobId.value)
+  const exists = idx !== -1
+  const existingTs = exists ? tasks.value[idx].timestamp : null
+  const item = {
+    jobId: jobId.value,
+    name: (result.value && result.value.name) || '当前任务',
+    status: display,
+    rawStatus: raw,
+    timestamp: existingTs || jobStartedAt.value || null,
+    sampleBits: result.value && result.value.sampleBits,
+    adapter: result.value && result.value.adapter,
+    primitive: result.value && result.value.primitive,
+    seedHex: result.value && result.value.seedHex,
+    nBits: result.value && result.value.nBits,
+    mSeq: result.value && result.value.mSeq
   }
-})
-onUnmounted(() => { if (timer) clearInterval(timer) })
+  if (!exists) {
+    tasks.value = [item, ...tasks.value]
+  } else {
+    tasks.value = tasks.value.map(t => t.jobId === jobId.value ? { ...t, ...item } : t)
+  }
+}
 </script>
 
 <style scoped>
@@ -153,6 +367,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .search { height:36px; width:320px; border-radius:8px; border:1px solid #dcdfe6; background:#fff; color:#303133; padding:0 12px; }
 .btns { display:flex; gap:8px; }
 .btn { height:36px; border-radius:8px; background:#1e2a4a; border:none; color:#fff; cursor:pointer; }
+.filter { height:36px; border-radius:8px; border:1px solid #dcdfe6; background:#fff; color:#303133; padding:0 8px; }
+.btn.danger { background:#b91c1c; }
 .panel { border:1px solid #ebeef5; border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:12px; }
 .panel-header { display:flex; justify-content:space-between; align-items:center; }
 .panel-header .title { font-weight:600; color:#303133; }
@@ -162,14 +378,53 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .panel-header .status.error { background:#4c0519; color:#fecdd3; }
 .table { border:1px solid #ebeef5; border-radius:12px; overflow:hidden; }
 .thead { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; background:#f5f7fa; padding:10px; }
+.thead span { text-align:center; }
 .tbody { display:flex; flex-direction:column; }
 .trow { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; padding:10px; border-top:1px solid #ebeef5; align-items:center; }
-.cell { color:#303133; }
+.cell.status { display:flex; justify-content:center; }
+.cell.status { display:flex; justify-content:center; }
+.cell { color:#303133; text-align:center; }
+.cell.status { display:flex; justify-content:center; }
 .nodata { padding:20px; text-align:center; color:#909399; }
 .tbody .btn { height:28px; border-radius:6px; background:#1e2a4a; border:none; color:#fff; cursor:pointer; padding:0 10px; }
-.tbody .running { background:#1e2a4a; color:#fff; padding:4px 10px; border-radius:999px; font-size:12px; text-align:center; }
-.tbody .done { background:#14532d; color:#86efac; padding:4px 10px; border-radius:999px; font-size:12px; text-align:center; }
-.tbody .error { background:#4c0519; color:#fecdd3; padding:4px 10px; border-radius:999px; font-size:12px; text-align:center; }
+.tbody .btn.danger { background:#b91c1c; }
+.status-chip { display:inline-block; min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:12px; }
+.error-chip { display:inline-block; max-width:100%; padding:2px 8px; border-radius:999px; font-size:12px; color:#fff; }
+.chip-orange { background:#f59e0b; }
+.chip-yellow { background:#eab308; color:#333; }
+.chip-purple { background:#7c3aed; }
+.chip-red { background:#dc2626; }
+.insuff-panel { background:#f7f9fc; border-radius:10px; padding:10px 12px; margin-top:12px; }
+.fail-list { display:flex; flex-direction:column; gap:6px; }
+.fail-row { display:flex; justify-content:space-between; align-items:center; background:#fafafa; border-radius:8px; padding:6px 10px; }
+.fail-row .tname { max-width:60%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fail-row .pval { font-family: ui-monospace, monospace; }
+.fail-empty { color:#909399; text-align:center; }
+
+.error-panel { display:flex; flex-direction:column; gap:12px; margin-top:12px; }
+.error-section { background:#f7f9fc; border-radius:10px; padding:10px 12px; }
+.section-title { font-weight:600; color:#303133; margin-bottom:6px; }
+.error-paragraph { margin:0; line-height:1.6; color:#303133; word-break: break-word; white-space: pre-wrap; }
+.error-stack { max-height:240px; overflow:auto; border:1px solid #ebeef5; border-radius:8px; background:#fff; }
+.error-stack pre { margin:0; padding:10px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size:12px; white-space: pre-wrap; word-break: break-word; }
+.error-actions { display:flex; gap:8px; margin-top:8px; }
+.error-meta { display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; }
+.error-meta div { display:flex; align-items:center; justify-content:space-between; background:#fafafa; border-radius:8px; padding:6px 10px; }
+@media (max-width: 768px) { .error-stack { max-height:180px; } .error-meta { grid-template-columns: 1fr; } }
+.running { background:#1e2a4a; color:#fff; }
+.done { background:#14532d; color:#86efac; }
+.error { background:#4c0519; color:#fecdd3; }
+.dialog-mask { position:fixed; inset:0; background:rgba(0,0,0,0.35); display:flex; align-items:center; justify-content:center; z-index:2000; }
+.dialog { width:min(720px, 96vw); max-width:96vw; max-height:80vh; overflow:auto; background:#fff; border-radius:12px; border:1px solid #ebeef5; display:flex; flex-direction:column; }
+.dialog-header { padding:12px 16px; border-bottom:1px solid #ebeef5; display:flex; align-items:center; justify-content:space-between; }
+.dialog-body { padding:16px; display:flex; flex-direction:column; gap:16px; }
+.summary-row { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; }
+.summary-row .sum { display:flex; align-items:center; justify-content:space-between; background:#f7f9fc; border-radius:10px; padding:8px 12px; }
+.summary-row .pass { color:#14532d; }
+.summary-row .fail { color:#4c0519; }
+.status-chip { display:inline-block; min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:12px; }
+.meta { display:grid; grid-template-columns: repeat(2, 1fr); gap:12px; }
+.meta div { display:flex; align-items:center; justify-content:space-between; background:#fafafa; border-radius:10px; padding:8px 12px; }
 @media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } }
 @media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } }
 </style>

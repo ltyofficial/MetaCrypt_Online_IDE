@@ -19,6 +19,18 @@
     </label>
     <span v-if="lastSaveTime" class="save-status">已于{{ lastSaveTime }}保存</span>
     <span v-if="saveError" class="save-status error">{{ saveError }}</span>
+    <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+      <label>算法类型</label>
+      <select v-model="algoType" class="selector">
+        <option value="hash">hash</option>
+        <option value="block_cipher">block_cipher</option>
+        <option value="stream_cipher">stream_cipher</option>
+        <option value="xof">xof</option>
+        <option value="unknown">unknown</option>
+      </select>
+      <label>原语函数名</label>
+      <input v-model="primitiveName" class="name-input" placeholder="如 sha256_bytes / encrypt_block / keystream" style="width:220px;" />
+    </div>
   </div>
     <div class="content">
       <div class="left">
@@ -46,6 +58,7 @@
 import { ref, onMounted } from 'vue'
 import BlocklyEditor from '@/components/blockly/BlocklyEditor.vue'
 import { saveProject, getProject } from '@/api/blockly/project'
+import { injectPrimitives } from '@/blockly/blockly-python-custom'
 
 const lang = ref('mcl')
 const text = ref('')
@@ -59,6 +72,8 @@ const projectId = ref(localStorage.getItem('blockly-project-id') || '')
 const projectName = ref(localStorage.getItem('blockly-project-name') || '')
 const showNameDialog = ref(false)
 const nameInput = ref('')
+const algoType = ref('unknown')
+const primitiveName = ref('')
 
 function onGenerate() {
   if (!editorRef.value) return
@@ -119,6 +134,8 @@ async function loadProject() {
         projectName.value = meta.name
         localStorage.setItem('blockly-project-name', meta.name)
       }
+      if (meta.algorithm_type) algoType.value = meta.algorithm_type
+      if (meta.primitive) primitiveName.value = meta.primitive
     } else {
       initialXml.value = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
     }
@@ -131,7 +148,7 @@ let autoTimer = null
 function scheduleAutoSave() {
   if (!autoSaveEnabled.value) return
   if (autoTimer) clearTimeout(autoTimer)
-  autoTimer = setTimeout(() => { doSave(true) }, 1500)
+  autoTimer = setTimeout(() => { runAutoInference(); doSave(true) }, 1500)
 }
 
 async function onManualSave() {
@@ -157,7 +174,8 @@ async function doSave(isAuto) {
   try {
     saving.value = true
     const pid = ensureProjectId()
-    const pyCode = editorRef.value.generateCode('python') || ''
+    let pyCode = editorRef.value.generateCode('python') || ''
+    pyCode = injectPrimitives(pyCode, algoType.value)
     const jsCode = editorRef.value.generateCode('javascript') || ''
     const mclCode = editorRef.value.generateCode('mcl') || ''
     const xmlText = (editorRef.value.getXmlText && editorRef.value.getXmlText()) || text.value || ''
@@ -166,7 +184,7 @@ async function doSave(isAuto) {
       pythonCode: pyCode,
       jsCode: jsCode,
       mclCode: mclCode,
-      metadata: { name: projectName.value || '未命名', language: lang.value, xml: xmlText, savedAt: new Date().toISOString() },
+      metadata: { name: projectName.value || '未命名', language: lang.value, xml: xmlText, savedAt: new Date().toISOString(), algorithm_type: algoType.value, primitive: primitiveName.value },
     }
     const res = await saveProject(payload)
     if (res && res.code === 200) {
@@ -187,6 +205,54 @@ async function doSave(isAuto) {
 
 function onWorkspaceCode(code) { scheduleAutoSave() }
 function onWorkspaceXml(xml) { scheduleAutoSave() }
+
+function runAutoInference() {
+  if (!editorRef.value) return
+  const py = editorRef.value.generateCode('python') || ''
+  let inferred = 'unknown'
+  if (/SM3\s*压缩|#\s*SM3\s*压缩|crypto_sm3_/i.test(py)) inferred = 'hash'
+  else if (/Apply S-box substitution|\bsbox\b|crypto_sbox/i.test(py)) inferred = 'block_cipher'
+  else {
+    const defs = [...py.matchAll(/def\s+(\w+)\s*\(([^)]*)\)\s*:\s*[\s\S]*?return[\s\S]*?/g)]
+    for (const m of defs) {
+      const params = (m[2] || '').toLowerCase()
+      if (/\bn[_]?bytes\b/.test(params)) { inferred = 'stream_cipher'; break }
+    }
+  }
+  if (algoType.value === 'unknown') algoType.value = inferred
+  const candidates = collectPrimitiveCandidates(py, inferred)
+  if (!primitiveName.value && candidates.length > 0) primitiveName.value = candidates[0]
+}
+
+function collectPrimitiveCandidates(py, typeHint) {
+  const out = []
+  const matches = [...py.matchAll(/def\s+(\w+)\s*\(([^)]*)\)\s*:\s*([\s\S]*?)\n\s*\n/g)]
+  for (const m of matches) {
+    const name = m[1]
+    const params = (m[2] || '').toLowerCase()
+    const body = (m[3] || '')
+    if (/return[\s\S]*bytes\s*\(|return[\s\S]*bytearray\s*\(|return[\s\S]*\.to_bytes\s*\(/.test(body) || /return\s*b['"]/i.test(body)) {
+      if (typeHint === 'hash') {
+        out.push(name)
+      } else if (typeHint === 'block_cipher') {
+        if (/\bkey\b/.test(params) && /\bblock\b/.test(params)) {
+          out.push(name)
+        } else {
+          out.push(name)
+        }
+      } else if (typeHint === 'stream_cipher') {
+        if (/\bn[_]?bytes\b/.test(params)) {
+          out.push(name)
+        } else {
+          out.push(name)
+        }
+      } else {
+        out.push(name)
+      }
+    }
+  }
+  return out
+}
 
 onMounted(() => { loadProject() })
 </script>
