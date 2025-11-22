@@ -3,7 +3,7 @@
 
 import json
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from typing_extensions import Annotated
 from pydantic import Field
 from flask_login import login_required
@@ -19,6 +19,34 @@ from owl_framework.descriptor.permission import HasPerm, PreAuthorize
 
 from ... import reg
 from ...ext import db
+
+
+def _ajax_success(msg: str, data: Any = "") -> AjaxResponse:
+    return AjaxResponse.from_success(msg=msg, data=data)  # type: ignore[arg-type]
+
+
+def _current_user_id() -> Optional[int]:
+    login_user = SecurityUtil.get_login_user()
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None:
+        return None
+    user_id = getattr(user_obj, 'user_id', None)
+    return int(user_id) if user_id is not None else None
+
+
+def _safe_metadata(raw: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _result_rowcount(result: Any) -> int:
+    rc = getattr(result, 'rowcount', None)
+    return int(rc) if rc is not None else 0
 
 
 class ProjectSaveBody(VoModel):
@@ -43,8 +71,9 @@ def blockly_project_save(dto: ProjectSaveBody) -> AjaxResponse:
     - 操作记录写入操作日志
     - 若记录存在则更新，否则插入
     """
-    login_user = SecurityUtil.get_login_user()
-    uid = login_user.user.user_id
+    uid = _current_user_id()
+    if uid is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
     now = datetime.now()
 
     meta_json = None
@@ -135,8 +164,9 @@ def blockly_project_get(projectId: str) -> AjaxResponse:
     - 仅返回当前用户拥有的项目
     """
     try:
-        login_user = SecurityUtil.get_login_user()
-        uid = login_user.user.user_id
+        uid = _current_user_id()
+        if uid is None:
+            return AjaxResponse.from_error(msg='未登录或会话已失效')
 
         row = db.session.execute(
             text('''
@@ -159,14 +189,9 @@ def blockly_project_get(projectId: str) -> AjaxResponse:
                 'create_time': None,
                 'update_time': None,
             }
-            return AjaxResponse.from_success(msg='未找到记录，返回默认数据', data=data)
+            return _ajax_success('未找到记录，返回默认数据', data)
 
-        meta = None
-        if row.get('metadata') is not None:
-            try:
-                meta = json.loads(row.get('metadata'))
-            except Exception:
-                meta = None
+        meta = _safe_metadata(row.get('metadata')) or {}
 
         data = {
             'project_id': row.get('project_id'),
@@ -178,7 +203,7 @@ def blockly_project_get(projectId: str) -> AjaxResponse:
             'update_time': row.get('update_time'),
         }
 
-        return AjaxResponse.from_success(msg='查询成功', data=data)
+        return _ajax_success('查询成功', data)
     except Exception as e:
         return AjaxResponse.from_error(msg='查询失败', data=str(e))
 
@@ -202,8 +227,9 @@ def blockly_project_list() -> AjaxResponse:
     - 返回精简的项目元数据
     """
     try:
-        login_user = SecurityUtil.get_login_user()
-        uid = login_user.user.user_id
+        uid = _current_user_id()
+        if uid is None:
+            return AjaxResponse.from_error(msg='未登录或会话已失效')
 
         rows = db.session.execute(
             text('''
@@ -215,16 +241,11 @@ def blockly_project_list() -> AjaxResponse:
             { 'uid': uid }
         ).mappings().fetchall()
 
-        items = []
+        items: List[Dict[str, Any]] = []
         for row in rows:
-            meta = None
-            if row.get('metadata') is not None:
-                try:
-                    meta = json.loads(row.get('metadata'))
-                except Exception:
-                    meta = None
-            name = (meta or {}).get('name') or '未命名'
-            language = (meta or {}).get('language') or 'python'
+            meta = _safe_metadata(row.get('metadata')) or {}
+            name = meta.get('name') or '未命名'
+            language = meta.get('language') or 'python'
             items.append({
                 'projectId': row.get('project_id'),
                 'name': name,
@@ -232,7 +253,7 @@ def blockly_project_list() -> AjaxResponse:
                 'updateTime': row.get('update_time')
             })
 
-        return AjaxResponse.from_success(msg='查询成功', data=items)
+        return _ajax_success('查询成功', items)
     except Exception as e:
         return AjaxResponse.from_error(msg='查询失败', data=str(e))
 
@@ -250,8 +271,9 @@ def blockly_project_rename(dto: ProjectRenameBody) -> AjaxResponse:
     - 仅允许修改当前用户拥有的项目
     """
     try:
-        login_user = SecurityUtil.get_login_user()
-        uid = login_user.user.user_id
+        uid = _current_user_id()
+        if uid is None:
+            return AjaxResponse.from_error(msg='未登录或会话已失效')
         now = datetime.now()
 
         # 查询现有 metadata 仅在当前用户下
@@ -267,14 +289,7 @@ def blockly_project_rename(dto: ProjectRenameBody) -> AjaxResponse:
         if not row:
             return AjaxResponse.from_error(msg='未找到项目或无访问权限')
 
-        meta = None
-        if row.get('metadata') is not None:
-            try:
-                meta = json.loads(row.get('metadata'))
-            except Exception:
-                meta = None
-        if meta is None:
-            meta = {}
+        meta = _safe_metadata(row.get('metadata')) or {}
         meta['name'] = dto.name
         meta_json = None
         try:
@@ -291,7 +306,7 @@ def blockly_project_rename(dto: ProjectRenameBody) -> AjaxResponse:
             { 'meta': meta_json, 'ut': now, 'pid': dto.project_id, 'uid': uid }
         )
         db.session.commit()
-        return AjaxResponse.from_success(msg='重命名成功')
+        return _ajax_success('重命名成功')
     except Exception as e:
         db.session.rollback()
         return AjaxResponse.from_error(msg='重命名失败', data=str(e))
@@ -308,20 +323,22 @@ def blockly_project_delete(projectId: str) -> AjaxResponse:
     删除项目（仅限当前用户拥有的项目）
     """
     try:
-        login_user = SecurityUtil.get_login_user()
-        uid = login_user.user.user_id
+        uid = _current_user_id()
+        if uid is None:
+            return AjaxResponse.from_error(msg='未登录或会话已失效')
 
-        affected = db.session.execute(
+        result = db.session.execute(
             text('''
                 DELETE FROM sys_user_project
                 WHERE project_id=:pid AND user_id=:uid
             '''),
             { 'pid': projectId, 'uid': uid }
-        ).rowcount
+        )
+        affected = _result_rowcount(result)
         db.session.commit()
 
         if affected and affected > 0:
-            return AjaxResponse.from_success(msg='删除成功', data={ 'projectId': projectId })
+            return _ajax_success('删除成功', { 'projectId': projectId })
         else:
             return AjaxResponse.from_error(msg='未找到项目或无访问权限')
     except Exception as e:

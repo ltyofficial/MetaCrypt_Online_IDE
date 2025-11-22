@@ -3,7 +3,7 @@
 
 from typing import Optional
 from sqlalchemy import CHAR, DateTime, Index, String, Text, text
-from sqlalchemy.dialects.mysql import BIGINT, INTEGER, LONGBLOB, TINYINT, JSON
+from sqlalchemy.dialects.mysql import BIGINT, INTEGER, LONGBLOB, TINYINT, JSON, DECIMAL, LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 import datetime
 
@@ -109,7 +109,7 @@ class SysMenuPo(db.Model):
     order_num: Mapped[Optional[int]] = mapped_column(INTEGER(4), server_default=text("'0'"), comment='显示顺序')
     path: Mapped[Optional[str]] = mapped_column(String(200), server_default=text("''"), comment='路由地址')
     component: Mapped[Optional[str]] = mapped_column(String(255), comment='组件路径')
-    query: Mapped[Optional[str]] = mapped_column(String(255), comment='路由参数')
+    query: Mapped[Optional[str]] = mapped_column(String(255), comment='路由参数')  # type: ignore[assignment]
     is_frame: Mapped[Optional[int]] = mapped_column(INTEGER(1), server_default=text("'1'"), comment='是否为外链（0是 1否）')
     is_cache: Mapped[Optional[int]] = mapped_column(INTEGER(1), server_default=text("'0'"), comment='是否缓存（0缓存 1不缓存）')
     menu_type: Mapped[Optional[str]] = mapped_column(CHAR(1), server_default=text("''"), comment='菜单类型（M目录 C菜单 F按钮）')
@@ -267,3 +267,32 @@ class SysUserProjectPo(db.Model):
     js_code: Mapped[Optional[str]] = mapped_column(Text, comment='JavaScript代码')
     mcl_code: Mapped[Optional[str]] = mapped_column(Text, comment='MCL代码')
     meta: Mapped[Optional[dict]] = mapped_column("metadata", JSON, comment='项目元数据(JSON)')
+
+
+class SysRandomnessTaskPo(db.Model):
+    __tablename__ = 'sys_randomness_task'
+    __table_args__ = (
+        Index('idx_user_project', 'user_id', 'project_id'),
+        {'comment': '随机性测试任务表'}
+    )
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True, comment='任务ID')
+    user_id: Mapped[int] = mapped_column(BIGINT(20), nullable=False, comment='执行用户ID')
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False, comment='项目ID')
+    name: Mapped[str] = mapped_column(String(128), nullable=False, comment='任务名称')
+    status: Mapped[str] = mapped_column(String(16), nullable=False, comment='任务状态')
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, comment='开始时间')
+    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, comment='完成时间')
+    sample_bits: Mapped[Optional[int]] = mapped_column(INTEGER, comment='样本位数')
+    adapter: Mapped[Optional[str]] = mapped_column(String(32), comment='适配器类型')
+    primitive: Mapped[Optional[str]] = mapped_column(String(64), comment='原语函数名')
+    seed_hex: Mapped[Optional[str]] = mapped_column(String(128), comment='十六进制种子')
+    n_bits: Mapped[Optional[int]] = mapped_column(INTEGER, comment='每序列位数')
+    m_seq: Mapped[Optional[int]] = mapped_column(INTEGER, comment='序列数量')
+    result_json: Mapped[Optional[str]] = mapped_column(LONGTEXT, comment='测试结果JSON')
+    error: Mapped[Optional[str]] = mapped_column(String(512), comment='错误信息')
+    alpha: Mapped[Optional[float]] = mapped_column(DECIMAL(6, 5), comment='显著性水平')
+    failed_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='未通过测试数量')
+    total_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='测试总数')
+    evaluated_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='参与统计的测试数')
+    pass_rate: Mapped[Optional[float]] = mapped_column(DECIMAL(6, 5), comment='通过率')

@@ -10,10 +10,11 @@ import tempfile
 import subprocess
 import traceback
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Any, Dict, List, Callable, cast
 from typing_extensions import Annotated
 from pydantic import Field
 from flask_login import login_required
+from flask import current_app, Flask
 from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import text
@@ -30,11 +31,46 @@ from ... import reg
 from ...ext import db
 from ...utils.randomness_utils import _parse_csv_report
 from .randomness_adapters import hash_drbg_generate, ctr_drbg_generate, stream_generate
+from owl_system.mapper.sys_randomness_task import SysRandomnessTaskMapper
 
 
 # 并发执行器
 _EXECUTOR = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
 _JOBS = {}
+
+
+def _submit_async(fn, *args, **kwargs):
+    """在后台线程执行函数时自动附带 Flask 应用上下文。"""
+    app = cast(Flask, getattr(current_app, '_get_current_object', lambda: current_app)())
+
+    def _runner():
+        with app.app_context():
+            fn(*args, **kwargs)
+
+    return _EXECUTOR.submit(_runner)
+
+
+def _ajax_success(msg: str, data: Any) -> AjaxResponse:
+    return AjaxResponse.from_success(msg=msg, data=data)  # type: ignore[arg-type]
+
+
+def _safe_insert_task(values: Dict[str, Any]) -> None:
+    if not values:
+        return
+    try:
+        SysRandomnessTaskMapper.insert_task(values)
+    except Exception as exc:
+        job_id = values.get('job_id')
+        current_app.logger.exception('randomness task insert failed (job=%s)', job_id)
+
+
+def _safe_update_task(job_id: str, values: Dict[str, Any]) -> None:
+    if not values:
+        return
+    try:
+        SysRandomnessTaskMapper.update_task(job_id, values)
+    except Exception as exc:
+        current_app.logger.exception('randomness task update failed (job=%s)', job_id)
 
 
 def _resolve_randomness_root() -> str:
@@ -141,23 +177,16 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'meta': { 'projectId': project_id }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    INSERT INTO sys_randomness_task(job_id, user_id, project_id, name, status, started_at, sample_bits, error)
-                    VALUES(:job_id, :uid, :pid, :name, :status, :started, :bits, :err)
-                '''), {
-                    'job_id': job_id,
-                    'uid': user_id,
-                    'pid': project_id,
-                    'name': '未知项目_第1次测试',
-                    'status': 'fail',
-                    'started': datetime.now(),
-                    'bits': sample_bits,
-                    'err': err
-                })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_insert_task({
+                'job_id': job_id,
+                'user_id': user_id,
+                'project_id': project_id,
+                'name': '未知项目_第1次测试',
+                'status': 'fail',
+                'started_at': datetime.now(),
+                'sample_bits': sample_bits,
+                'error': err,
+            })
             return
 
         py_code = row.get('python_code')
@@ -176,31 +205,22 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
 
         # 任务命名：项目名称_第N次测试
         try:
-            cnt = db.session.execute(text('''
-                SELECT COUNT(1) AS c FROM sys_randomness_task WHERE user_id=:uid AND project_id=:pid
-            '''), { 'uid': user_id, 'pid': project_id }).mappings().fetchone()
-            idx = (cnt and cnt.get('c') or 0) + 1
+            count_val = SysRandomnessTaskMapper.count_by_user_project(user_id, project_id)
+            idx = count_val + 1
         except Exception:
             idx = 1
         job_name = f"{proj_name}_第{idx}次测试"
 
         # 写入初始任务记录
-        try:
-            db.session.execute(text('''
-                INSERT INTO sys_randomness_task(job_id, user_id, project_id, name, status, started_at, sample_bits)
-                VALUES(:job_id, :uid, :pid, :name, 'running', :started, :bits)
-            '''), {
-                'job_id': job_id,
-                'uid': user_id,
-                'pid': project_id,
-                'name': job_name,
-                'started': datetime.now(),
-                'bits': sample_bits
-            })
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            # 不影响实际任务执行，但记录失败
+        _safe_insert_task({
+            'job_id': job_id,
+            'user_id': user_id,
+            'project_id': project_id,
+            'name': job_name,
+            'status': 'running',
+            'started_at': datetime.now(),
+            'sample_bits': sample_bits,
+        })
 
         # 2. 生成样本
         try:
@@ -215,13 +235,11 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'meta': { 'projectId': project_id }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         tmpdir = tempfile.mkdtemp(prefix='rdd_job_')
         bin_path = os.path.join(tmpdir, 'sample.bin')
@@ -241,13 +259,11 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'meta': {}
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         csv_path = os.path.join(tmpdir, 'report.csv')
         try:
@@ -262,13 +278,11 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'meta': { 'tmpdir': tmpdir }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
 
         # 4. 解析结果
@@ -284,13 +298,11 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'meta': { 'csv': csv_path }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         result.update({
             'jobId': job_id,
@@ -302,26 +314,18 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
         # 根据总体评估确定成功或失败，并持久化结果
         status_val = 'success'
         try:
-            db.session.execute(text('''
-                UPDATE sys_randomness_task
-                SET status=:st, finished_at=:fin, result_json=:res, error=NULL,
-                    alpha=:alpha, failed_tests=:failed, total_tests=:total,
-                    evaluated_tests=:evaluated, pass_rate=:rate
-                WHERE job_id=:job_id
-            '''), {
-                'st': status_val,
-                'fin': datetime.now(),
-                'res': json.dumps(result, ensure_ascii=False),
+            SysRandomnessTaskMapper.update_task(job_id, {
+                'status': status_val,
+                'finished_at': datetime.now(),
+                'result_json': json.dumps(result, ensure_ascii=False),
+                'error': None,
                 'alpha': result.get('summary', {}).get('alpha'),
-                'failed': result.get('summary', {}).get('failed'),
-                'total': result.get('summary', {}).get('totalTests'),
-                'evaluated': result.get('summary', {}).get('evaluated'),
-                'rate': result.get('summary', {}).get('passRate'),
-                'job_id': job_id
+                'failed_tests': result.get('summary', {}).get('failed'),
+                'total_tests': result.get('summary', {}).get('totalTests'),
+                'evaluated_tests': result.get('summary', {}).get('evaluated'),
+                'pass_rate': result.get('summary', {}).get('passRate'),
             })
-            db.session.commit()
         except Exception as e:
-            db.session.rollback()
             err = json.dumps({
                 'userMessage': '结果写库失败，请联系协助者处理',
                 'techCode': 'DB_WRITE_ERROR',
@@ -330,7 +334,7 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'techStack': traceback.format_exc()[:2048],
                 'meta': {}
             }, ensure_ascii=False)
-            _JOBS[job_id] = { 'status': 'done', 'result': result, 'error': err }
+            _JOBS[job_id] = { 'status': 'error', 'error': err }
     except Exception as e:
         err = json.dumps({
             'userMessage': '系统异常，请联系协助者处理',
@@ -342,19 +346,11 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
         }, ensure_ascii=False)
         _JOBS[job_id] = { 'status': 'error', 'error': err }
         # 将异常持久化为失败
-        try:
-            db.session.execute(text('''
-                UPDATE sys_randomness_task
-                SET status='fail', finished_at=:fin, error=:err
-                WHERE job_id=:job_id
-            '''), {
-                'fin': datetime.now(),
-                'err': err,
-                'job_id': job_id
-            })
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        _safe_update_task(job_id, {
+            'status': 'fail',
+            'finished_at': datetime.now(),
+            'error': err,
+        })
 
 
 def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
@@ -372,30 +368,21 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'projectId': dto.project_id }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    INSERT INTO sys_randomness_task(job_id, user_id, project_id, name, status, started_at,
-                        sample_bits, adapter, primitive, seed_hex, n_bits, m_seq, error)
-                    VALUES(:job_id, :uid, :pid, :name, :status, :started,
-                        :bits, :adapter, :primitive, :seed_hex, :n_bits, :m_seq, :err)
-                '''), {
-                    'job_id': job_id,
-                    'uid': user_id,
-                    'pid': dto.project_id,
-                    'name': '未知项目_第1次测试',
-                    'status': 'fail',
-                    'started': datetime.now(),
-                    'bits': dto.n_bits or 1_000_000,
-                    'adapter': dto.adapter,
-                    'primitive': dto.primitive,
-                    'seed_hex': dto.seed_hex,
-                    'n_bits': dto.n_bits or 1_000_000,
-                    'm_seq': dto.m_seq or 1,
-                    'err': err
-                })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_insert_task({
+                'job_id': job_id,
+                'user_id': user_id,
+                'project_id': dto.project_id,
+                'name': '未知项目_第1次测试',
+                'status': 'fail',
+                'started_at': datetime.now(),
+                'sample_bits': dto.n_bits or 1_000_000,
+                'adapter': dto.adapter,
+                'primitive': dto.primitive,
+                'seed_hex': dto.seed_hex,
+                'n_bits': dto.n_bits or 1_000_000,
+                'm_seq': dto.m_seq or 1,
+                'error': err,
+            })
             return
 
         py_code = row.get('python_code') or ''
@@ -413,37 +400,27 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
 
         # 任务命名：项目名称_第N次测试
         try:
-            cnt = db.session.execute(text('''
-                SELECT COUNT(1) AS c FROM sys_randomness_task WHERE user_id=:uid AND project_id=:pid
-            '''), { 'uid': user_id, 'pid': dto.project_id }).mappings().fetchone()
-            idx = (cnt and cnt.get('c') or 0) + 1
+            count_val = SysRandomnessTaskMapper.count_by_user_project(user_id, dto.project_id)
+            idx = count_val + 1
         except Exception:
             idx = 1
         job_name = f"{proj_name}_第{idx}次测试"
 
         # 写入初始任务记录（含适配器元数据）
-        try:
-            db.session.execute(text('''
-                INSERT INTO sys_randomness_task(job_id, user_id, project_id, name, status, started_at,
-                    sample_bits, adapter, primitive, seed_hex, n_bits, m_seq)
-                VALUES(:job_id, :uid, :pid, :name, 'running', :started,
-                    :bits, :adapter, :primitive, :seed_hex, :n_bits, :m_seq)
-            '''), {
-                'job_id': job_id,
-                'uid': user_id,
-                'pid': dto.project_id,
-                'name': job_name,
-                'started': datetime.now(),
-                'bits': dto.n_bits or 1_000_000,
-                'adapter': dto.adapter,
-                'primitive': dto.primitive,
-                'seed_hex': dto.seed_hex,
-                'n_bits': dto.n_bits or 1_000_000,
-                'm_seq': dto.m_seq or 1
-            })
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        _safe_insert_task({
+            'job_id': job_id,
+            'user_id': user_id,
+            'project_id': dto.project_id,
+            'name': job_name,
+            'status': 'running',
+            'started_at': datetime.now(),
+            'sample_bits': dto.n_bits or 1_000_000,
+            'adapter': dto.adapter,
+            'primitive': dto.primitive,
+            'seed_hex': dto.seed_hex,
+            'n_bits': dto.n_bits or 1_000_000,
+            'm_seq': dto.m_seq or 1,
+        })
 
         # 2. 加载原语函数
         ns = {}
@@ -459,13 +436,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': {}
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         fn = ns.get(dto.primitive)
         if not callable(fn):
@@ -478,14 +453,13 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'primitive': dto.primitive }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
+        primitive_fn = cast(Callable[..., bytes], fn)
 
         # 3. 准备种子与参数
         try:
@@ -504,13 +478,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'seedHex': dto.seed_hex }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         n_bits = int(dto.n_bits or 1_000_000)
         if n_bits < 20000:
@@ -533,11 +505,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
 
         try:
             if adapter_val == 'hash_drbg':
-                seq_list = hash_drbg_generate(fn, seed, n_bits, m_seq)
+                seq_list = hash_drbg_generate(primitive_fn, seed, n_bits, m_seq)
             elif adapter_val == 'ctr_drbg':
-                seq_list = ctr_drbg_generate(fn, seed, n_bits, m_seq)
+                seq_list = ctr_drbg_generate(primitive_fn, seed, n_bits, m_seq)
             elif adapter_val == 'stream':
-                seq_list = stream_generate(fn, seed, n_bits, m_seq)
+                seq_list = stream_generate(primitive_fn, seed, n_bits, m_seq)
             else:
                 raise RuntimeError('unsupported adapter')
         except Exception as e:
@@ -550,13 +522,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'adapter': adapter_val, 'primitive': dto.primitive }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
 
         tmpdir = tempfile.mkdtemp(prefix='rdd_job_')
@@ -579,13 +549,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': {}
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         csv_path = os.path.join(tmpdir, 'report.csv')
         try:
@@ -600,13 +568,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'tmpdir': tmpdir }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
 
         # 6. 解析结果并附加元数据
@@ -622,13 +588,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'meta': { 'csv': csv_path }
             }, ensure_ascii=False)
             _JOBS[job_id] = { 'status': 'error', 'error': err }
-            try:
-                db.session.execute(text('''
-                    UPDATE sys_randomness_task SET status='fail', finished_at=:fin, error=:err WHERE job_id=:job_id
-                '''), { 'fin': datetime.now(), 'err': err, 'job_id': job_id })
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
+            _safe_update_task(job_id, {
+                'status': 'fail',
+                'finished_at': datetime.now(),
+                'error': err,
+            })
             return
         result.update({
             'jobId': job_id,
@@ -644,26 +608,13 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
 
         status_val = 'success'
         try:
-            db.session.execute(text('''
-                UPDATE sys_randomness_task
-                SET status=:st, finished_at=:fin, result_json=:res, error=NULL,
-                    alpha=:alpha, failed_tests=:failed, total_tests=:total,
-                    evaluated_tests=:evaluated, pass_rate=:rate
-                WHERE job_id=:job_id
-            '''), {
-                'st': status_val,
-                'fin': datetime.now(),
-                'res': json.dumps(result, ensure_ascii=False),
-                'alpha': result.get('summary', {}).get('alpha'),
-                'failed': result.get('summary', {}).get('failed'),
-                'total': result.get('summary', {}).get('totalTests'),
-                'evaluated': result.get('summary', {}).get('evaluated'),
-                'rate': result.get('summary', {}).get('passRate'),
-                'job_id': job_id
+            SysRandomnessTaskMapper.update_task(job_id, {
+                'status': status_val,
+                'finished_at': datetime.now(),
+                'result_json': json.dumps(result, ensure_ascii=False),
+                'error': None,
             })
-            db.session.commit()
         except Exception as e:
-            db.session.rollback()
             err = json.dumps({
                 'userMessage': '结果写库失败，请联系协助者处理',
                 'techCode': 'DB_WRITE_ERROR',
@@ -672,7 +623,7 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'techStack': traceback.format_exc()[:2048],
                 'meta': {}
             }, ensure_ascii=False)
-            _JOBS[job_id] = { 'status': 'done', 'result': result, 'error': err }
+            _JOBS[job_id] = { 'status': 'error', 'error': err }
     except Exception as e:
         err = json.dumps({
             'userMessage': '系统异常，请联系协助者处理',
@@ -683,19 +634,11 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
             'meta': {}
         }, ensure_ascii=False)
         _JOBS[job_id] = { 'status': 'error', 'error': err }
-        try:
-            db.session.execute(text('''
-                UPDATE sys_randomness_task
-                SET status='fail', finished_at=:fin, error=:err
-                WHERE job_id=:job_id
-            '''), {
-                'fin': datetime.now(),
-                'err': err,
-                'job_id': job_id
-            })
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        _safe_update_task(job_id, {
+            'status': 'fail',
+            'finished_at': datetime.now(),
+            'error': err,
+        })
 
 
 @reg.api.route('/blockly/randomness/run', methods=['POST'])
@@ -710,7 +653,10 @@ def blockly_randomness_run(dto: RandomnessRunBody) -> AjaxResponse:
     - 返回 jobId 用于后续查询
     """
     login_user = SecurityUtil.get_login_user()
-    uid = login_user.user.user_id
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
 
     sample_bits = dto.sample_bits or 1_000_000
     if sample_bits < 20000:
@@ -718,8 +664,8 @@ def blockly_randomness_run(dto: RandomnessRunBody) -> AjaxResponse:
 
     job_id = uuid.uuid4().hex
     _JOBS[job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
-    _EXECUTOR.submit(_start_job, job_id, uid, dto.project_id, sample_bits)
-    return AjaxResponse.from_success(msg='任务已启动', data={ 'jobId': job_id })
+    _submit_async(_start_job, job_id, uid, dto.project_id, sample_bits)
+    return _ajax_success('任务已启动', { 'jobId': job_id })
 
 
 @reg.api.route('/blockly/randomness/start', methods=['POST'])
@@ -735,12 +681,15 @@ def blockly_randomness_start(dto: AdapterRunBody) -> AjaxResponse:
     - n_bits/m_seq: 统一生成流程（一次初始化，不重播种）
     """
     login_user = SecurityUtil.get_login_user()
-    uid = login_user.user.user_id
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
 
     job_id = uuid.uuid4().hex
     _JOBS[job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
-    _EXECUTOR.submit(_start_job_adapter, job_id, uid, dto)
-    return AjaxResponse.from_success(msg='任务已启动', data={ 'jobId': job_id })
+    _submit_async(_start_job_adapter, job_id, uid, dto)
+    return _ajax_success('任务已启动', { 'jobId': job_id })
 
 
 @reg.api.route('/blockly/randomness/status/<string:jobId>', methods=['GET'])
@@ -753,18 +702,15 @@ def blockly_randomness_status(jobId: str) -> AjaxResponse:
         # 尝试从数据库查询
         try:
             _ensure_task_table()
-            row = db.session.execute(text('''
-                SELECT status FROM sys_randomness_task WHERE job_id=:job_id LIMIT 1
-            '''), { 'job_id': jobId }).mappings().fetchone()
-            if not row:
+            status_val = SysRandomnessTaskMapper.select_status(jobId)
+            if not status_val:
                 return AjaxResponse.from_error(msg='未找到任务')
-            st = row.get('status')
             # 兼容显示：running/done/error
-            mapped = 'running' if st == 'running' else ('done' if st in ('success', 'fail') else 'error')
-            return AjaxResponse.from_success(msg='查询成功', data={ 'status': mapped })
+            mapped = 'running' if status_val == 'running' else ('done' if status_val in ('success', 'fail') else 'error')
+            return _ajax_success('查询成功', { 'status': mapped })
         except Exception as e:
             return AjaxResponse.from_error(msg=f'查询失败: {e}')
-    return AjaxResponse.from_success(msg='查询成功', data={ 'status': info.get('status') })
+    return _ajax_success('查询成功', { 'status': info.get('status') })
 
 
 @reg.api.route('/blockly/randomness/result/<string:jobId>', methods=['GET'])
@@ -777,20 +723,17 @@ def blockly_randomness_result(jobId: str) -> AjaxResponse:
         # 尝试从数据库读取持久化结果
         try:
             _ensure_task_table()
-            row = db.session.execute(text('''
-                SELECT result_json FROM sys_randomness_task WHERE job_id=:job_id LIMIT 1
-            '''), { 'job_id': jobId }).mappings().fetchone()
-            if not row:
+            resj = SysRandomnessTaskMapper.select_result_json(jobId)
+            if resj is None:
                 return AjaxResponse.from_error(msg='未找到任务')
-            resj = row.get('result_json')
             if not resj:
                 return AjaxResponse.from_error(msg='任务未完成')
-            return AjaxResponse.from_success(msg='查询成功', data=json.loads(resj))
+            return _ajax_success('查询成功', json.loads(resj))
         except Exception as e:
             return AjaxResponse.from_error(msg=f'查询失败: {e}')
     if info.get('status') != 'done':
         return AjaxResponse.from_error(msg='任务未完成')
-    return AjaxResponse.from_success(msg='查询成功', data=info.get('result'))
+    return _ajax_success('查询成功', info.get('result'))
 
 
 @reg.api.route('/blockly/randomness/tasks', methods=['GET'])
@@ -799,20 +742,17 @@ def blockly_randomness_result(jobId: str) -> AjaxResponse:
 def blockly_randomness_tasks() -> AjaxResponse:
     """返回当前用户的所有测试任务（运行中 + 历史）"""
     login_user = SecurityUtil.get_login_user()
-    uid = login_user.user.user_id
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
     try:
         _ensure_task_table()
-        rows = db.session.execute(text('''
-            SELECT job_id, project_id, name, status, started_at, finished_at, sample_bits,
-                   adapter, primitive, seed_hex, n_bits, m_seq, error
-            FROM sys_randomness_task
-            WHERE user_id=:uid
-            ORDER BY started_at DESC
-        '''), { 'uid': uid }).mappings().fetchall()
-        items = []
-        for r in rows:
+        rows = SysRandomnessTaskMapper.select_by_user(uid)
+        items: List[Dict[str, Any]] = []
+        for task in rows:
             # 映射状态：进行中显示未完成；完成显示成功/失败
-            st = r.get('status')
+            st = task.status
             if st == 'running':
                 display = '未完成'
             elif st == 'success':
@@ -821,97 +761,59 @@ def blockly_randomness_tasks() -> AjaxResponse:
                 display = '失败'
             else:
                 display = '失败'
+            timestamp_src = task.finished_at or task.started_at
+            timestamp_val = timestamp_src.isoformat() if timestamp_src else None
             items.append({
-                'jobId': r.get('job_id'),
-                'projectId': r.get('project_id'),
-                'name': r.get('name'),
+                'jobId': task.job_id,
+                'projectId': task.project_id,
+                'name': task.name,
                 'status': display,
                 'rawStatus': st,
-                'timestamp': (r.get('finished_at') or r.get('started_at')).isoformat() if (r.get('finished_at') or r.get('started_at')) else None,
-                'sampleBits': r.get('sample_bits'),
-                'adapter': r.get('adapter'),
-                'primitive': r.get('primitive'),
-                'seedHex': r.get('seed_hex'),
-                'nBits': r.get('n_bits'),
-                'mSeq': r.get('m_seq'),
-                'error': r.get('error')
+                'timestamp': timestamp_val,
+                'sampleBits': task.sample_bits,
+                'adapter': task.adapter,
+                'primitive': task.primitive,
+                'seedHex': task.seed_hex,
+                'nBits': task.n_bits,
+                'mSeq': task.m_seq,
+                'error': task.error,
             })
-        return AjaxResponse.from_success(msg='查询成功', data=items)
+        return _ajax_success('查询成功', items)
     except Exception as e:
         return AjaxResponse.from_error(msg=f'查询失败: {e}')
 def _ensure_task_table():
-    """确保任务持久化表存在（兼容 SQLite/MySQL）"""
+    """确保任务持久化表存在"""
+    ddl = text('''
+        CREATE TABLE IF NOT EXISTS sys_randomness_task (
+            job_id VARCHAR(64) PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            project_id VARCHAR(64) NOT NULL,
+            name VARCHAR(128) NOT NULL,
+            status VARCHAR(16) NOT NULL,
+            started_at DATETIME NULL,
+            finished_at DATETIME NULL,
+            sample_bits INT NULL,
+            adapter VARCHAR(32) NULL,
+            primitive VARCHAR(64) NULL,
+            seed_hex VARCHAR(128) NULL,
+            n_bits INT NULL,
+            m_seq INT NULL,
+            result_json LONGTEXT NULL,
+            error VARCHAR(512) NULL,
+            INDEX idx_user_project (user_id, project_id),
+            alpha DECIMAL(6,5) NULL,
+            failed_tests INT NULL,
+            total_tests INT NULL,
+            evaluated_tests INT NULL,
+            pass_rate DECIMAL(6,5) NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ''')
     try:
-        engine_name = getattr(getattr(db, 'engine', None), 'name', '').lower()
+        db.session.execute(ddl)
+        db.session.commit()
     except Exception:
-        engine_name = ''
-    if engine_name == 'sqlite':
-        ddl_sqlite = text('''
-            CREATE TABLE IF NOT EXISTS sys_randomness_task (
-                job_id TEXT PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                project_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                status TEXT NOT NULL,
-                started_at TEXT NULL,
-                finished_at TEXT NULL,
-                sample_bits INTEGER NULL,
-                adapter TEXT NULL,
-                primitive TEXT NULL,
-                seed_hex TEXT NULL,
-                n_bits INTEGER NULL,
-                m_seq INTEGER NULL,
-                result_json TEXT NULL,
-                error TEXT NULL,
-                alpha REAL NULL,
-                failed_tests INTEGER NULL,
-                total_tests INTEGER NULL,
-                evaluated_tests INTEGER NULL,
-                pass_rate REAL NULL
-            );
-        ''')
-        idx_sqlite = text('''
-            CREATE INDEX IF NOT EXISTS idx_user_project ON sys_randomness_task(user_id, project_id);
-        ''')
-        try:
-            db.session.execute(ddl_sqlite)
-            db.session.execute(idx_sqlite)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
-    else:
-        ddl_mysql = text('''
-            CREATE TABLE IF NOT EXISTS sys_randomness_task (
-                job_id VARCHAR(64) PRIMARY KEY,
-                user_id BIGINT NOT NULL,
-                project_id VARCHAR(64) NOT NULL,
-                name VARCHAR(128) NOT NULL,
-                status VARCHAR(16) NOT NULL,
-                started_at DATETIME NULL,
-                finished_at DATETIME NULL,
-                sample_bits INT NULL,
-                adapter VARCHAR(32) NULL,
-                primitive VARCHAR(64) NULL,
-                seed_hex VARCHAR(128) NULL,
-                n_bits INT NULL,
-                m_seq INT NULL,
-                result_json LONGTEXT NULL,
-                error VARCHAR(512) NULL,
-                alpha DECIMAL(6,5) NULL,
-                failed_tests INT NULL,
-                total_tests INT NULL,
-                evaluated_tests INT NULL,
-                pass_rate DECIMAL(6,5) NULL,
-                INDEX idx_user_project (user_id, project_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-        ''')
-        try:
-            db.session.execute(ddl_mysql)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
+        db.session.rollback()
+        raise
 @reg.api.route('/blockly/randomness/suggest/<string:projectId>', methods=['GET'])
 @PathValidator()
 @Log(title='随机性测试(适配器建议)', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
@@ -919,7 +821,10 @@ def _ensure_task_table():
 def blockly_randomness_suggest(projectId: str) -> AjaxResponse:
     """根据项目 algorithm_type 返回推荐适配器"""
     login_user = SecurityUtil.get_login_user()
-    uid = login_user.user.user_id
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
     row = db.session.execute(text('''
         SELECT algorithm_type FROM sys_user_project WHERE project_id=:pid AND user_id=:uid LIMIT 1
     '''), { 'pid': projectId, 'uid': uid }).mappings().fetchone()
@@ -934,4 +839,4 @@ def blockly_randomness_suggest(projectId: str) -> AjaxResponse:
         adapter = 'stream'
     else:
         adapter = 'hash_drbg'
-    return AjaxResponse.from_success(msg='建议成功', data={ 'algorithmType': algo_type, 'adapterSuggested': adapter })
+    return _ajax_success('建议成功', { 'algorithmType': algo_type, 'adapterSuggested': adapter })
