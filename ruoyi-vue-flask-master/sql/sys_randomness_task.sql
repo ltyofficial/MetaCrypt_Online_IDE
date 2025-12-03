@@ -32,3 +32,5 @@ CREATE TABLE `sys_randomness_task` (
 ALTER TABLE `sys_randomness_task`
   ADD PRIMARY KEY (`job_id`),
   ADD KEY `idx_user_project` (`user_id`, `project_id`);
+
+ALTER TABLE sys_randomness_task MODIFY COLUMN error MEDIUMTEXT;

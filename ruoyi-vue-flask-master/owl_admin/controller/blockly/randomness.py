@@ -143,6 +143,8 @@ def _run_rddetector(exe_path: str, input_dir: str, output_csv: str, threads: int
     """运行 rddetector 测试工具"""
     cmd = [exe_path, '-i', input_dir, '-o', output_csv, '-n', str(threads)]
     subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if not os.path.isfile(output_csv):
+        raise RuntimeError('rddetector 未生成报告（请确保样本位数为 20000/1000000/100000000）')
 
 
 # _parse_csv_report 已移动至 randomness_utils.py，作为纯函数供路由调用与单元测试使用
@@ -485,8 +487,14 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
             })
             return
         n_bits = int(dto.n_bits or 1_000_000)
-        if n_bits < 20000:
+        if n_bits <= 20000:
             n_bits = 20000
+        elif n_bits <= 1_000_000:
+            n_bits = 1_000_000
+        elif n_bits < 100_000_000:
+            n_bits = 1_000_000
+        else:
+            n_bits = 100_000_000
         m_seq = int(dto.m_seq or 1)
         if m_seq < 1:
             m_seq = 1
@@ -659,8 +667,14 @@ def blockly_randomness_run(dto: RandomnessRunBody) -> AjaxResponse:
     uid = int(user_obj.user_id)
 
     sample_bits = dto.sample_bits or 1_000_000
-    if sample_bits < 20000:
+    if sample_bits <= 20000:
         sample_bits = 20000
+    elif sample_bits <= 1_000_000:
+        sample_bits = 1_000_000
+    elif sample_bits < 100_000_000:
+        sample_bits = 1_000_000
+    else:
+        sample_bits = 100_000_000
 
     job_id = uuid.uuid4().hex
     _JOBS[job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
@@ -799,7 +813,7 @@ def _ensure_task_table():
             n_bits INT NULL,
             m_seq INT NULL,
             result_json LONGTEXT NULL,
-            error VARCHAR(512) NULL,
+            error LONGTEXT NULL,
             INDEX idx_user_project (user_id, project_id),
             alpha DECIMAL(6,5) NULL,
             failed_tests INT NULL,
@@ -814,6 +828,11 @@ def _ensure_task_table():
     except Exception:
         db.session.rollback()
         raise
+    try:
+        db.session.execute(text('ALTER TABLE sys_randomness_task MODIFY COLUMN error LONGTEXT NULL'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 @reg.api.route('/blockly/randomness/suggest/<string:projectId>', methods=['GET'])
 @PathValidator()
 @Log(title='随机性测试(适配器建议)', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
