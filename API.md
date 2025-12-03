@@ -1,175 +1,231 @@
 # Metacrypto 后端 API 文档
 
-本文档为独立的后端接口说明，基于 `ruoyi-vue-flask-master/owl_admin` 的路由实现。
-
-开发联调约定：前端以 `VITE_APP_BASE_API=/api` 通过 Vite 代理到后端，所以下述路径在开发环境实际以 `/api/...` 发起请求（例如 `/api/login`）。
+该文档聚焦于本项目在 `ruoyi-vue-flask-master/owl_admin` 中新增/自定义的接口，尤其是 **Blockly 项目管理** 与 **随机性检测任务**。所有接口默认通过 Vite 代理挂载在 `/api` 前缀下。
 
 ---
 
-## 认证与用户
+## 统一约定
 
-- `POST /login`
-  - 描述：登录，返回令牌
-  - 请求体：
-    - `username`（string）
-    - `password`（string，明文，后端加密校验）
-    - `code`（string，可选，验证码）
-    - `uuid`（string，可选，与验证码配套的 uuid）
-  - 响应：`{ token: string, code?: number, msg?: string }`
-
-- `GET /getInfo`
-  - 描述：获取当前登录用户信息、角色、权限
-  - 认证：需要携带 `Authorization: Bearer <token>`
-  - 响应：`{ user: SysUser, roles: string[], permissions: string[] }`
-
-- `GET /getRouters`
-  - 描述：获取当前登录用户可见的路由菜单树
-  - 认证：需要 `token`
-  - 响应：菜单树列表
-
-- `POST /logout`
-  - 描述：登出当前登录用户
-  - 认证：需要 `token`
-
-- `POST /register`
-  - 描述：注册账号（需系统开启允许注册）
-  - 请求体：同 `LoginBody`
-  - 响应：操作结果
-
-- `GET /captchaImage`
-  - 描述：生成验证码图片（Base64）
-  - 响应：`{ uuid: string, img: string }`
+| 项 | 说明 |
+| --- | --- |
+| 认证 | 登录后将 `Authorization: Bearer <token>` 置于请求头，多数接口受 `HasPerm` 管控 |
+| 响应格式 | `{ code: number, msg: string, data?: any }`；`code=200` 表示成功 |
+| 分页对象 | `{ rows: [...], total: number }`，附带 `pageNum/pageSize` |
+| 错误码 | 401（未登录/过期）、403（权限不足）、500（服务器异常）等 |
+| 开发入口 | 前端设置 `VITE_APP_BASE_API=/api`，由 Vite 代理到 `http://localhost:9001` |
 
 ---
 
-## 通用上传下载（Common）
+## 1. 认证相关
 
-- `GET /common/download?file_name=...&delete=false`
-  - 描述：下载已上传文件，`delete=true` 下载后删除
-  - 响应：文件流（附件下载）或错误
+| 方法 | 路径 | 描述 |
+| --- | --- | --- |
+| `POST` | `/login` | 登录获取 JWT，参数：`username`、`password`、`code?`、`uuid?` |
+| `GET` | `/getInfo` | 返回当前用户信息、角色、权限数组 |
+| `GET` | `/getRouters` | 返回前端路由树（菜单） |
+| `POST` | `/logout` | 注销当前 token |
+| `GET` | `/captchaImage` | 获取验证码（Base64 图 + uuid） |
 
-- `POST /common/upload`
-  - 描述：上传单个文件（表单字段名不限）
-  - 请求：`multipart/form-data`
-  - 响应：`{ url, file_name, new_file_name, original_filename }`
-
-- `POST /common/uploads`
-  - 描述：上传多个文件
-  - 请求：`multipart/form-data`
-  - 响应：`{ urls, file_names, new_file_names, original_filenames }`
-
-- `GET /common/download/resource?resource=...`
-  - 描述：根据资源路径下载（与系统配置的资源前缀配合）
-  - 响应：文件流或错误
+> 若项目关闭注册流程，可忽略 `/register`。验证码仅在登录界面开启后才必填。
 
 ---
 
-## Blockly 项目（Project）
+## 2. Blockly 项目接口
 
-- `POST /blockly/project/save`
-  - 权限：`blockly:project:save`，需登录
-  - 请求体：
-    - `project_id`（string，UUID）
-    - `python_code`（string，可选）
-    - `js_code`（string，可选）
-    - `mcl_code`（string，可选）
-    - `metadata`（object，可选，示例：`{ name: string, language: 'python' | 'js' | 'mcl' }`）
-  - 行为：存在则更新，否则插入；记录操作日志
-  - 响应：操作结果
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/blockly/project/save` | `blockly:project:save` | 创建或覆盖项目；`project_id` 为前端生成的 UUID |
+| `GET` | `/blockly/project/get/<projectId>` | `blockly:project:query` | 获取项目详情，含 Python/JS/MCL 源码与 `metadata` |
+| `GET` | `/blockly/project/list` | `blockly:project:query` | 返回当前用户的所有项目（分页） |
+| `PUT` | `/blockly/project/rename` | `blockly:project:save` | 重命名项目 `metadata.name` |
+| `DELETE` | `/blockly/project/delete/<projectId>` | `blockly:project:save` | 删除当前用户的项目 |
 
-- `GET /blockly/project/get/<projectId>`
-  - 权限：`blockly:project:query`，需登录
-  - 描述：按项目 ID 获取项目详情（仅限当前用户）
-  - 响应：
-    - `project_id`
-    - `python_code` / `js_code` / `mcl_code`
-    - `metadata`（object）
-    - `create_time` / `update_time`
+### 数据结构示例
 
-- `GET /blockly/project/list`
-  - 权限：`blockly:project:query`，需登录
-  - 描述：获取当前用户的项目列表（精简信息）
-  - 响应：`[{ projectId, name, language, updateTime }]`
+```json
+{
+  "project_id": "c7f6e9c4-4134-4d07-8f7b-53dbacd5e645",
+  "python_code": "from secrets import token_bytes\n...",
+  "metadata": {
+    "name": "SM3 测试向量",
+    "language": "python",
+    "tags": ["hash", "sm3"],
+    "description": "根据样例生成随机样本"
+  }
+}
+```
 
-- `PUT /blockly/project/rename`
-  - 权限：`blockly:project:save`，需登录
-  - 请求体：`{ project_id: string, name: string }`
-  - 描述：更新项目 `metadata.name`
-
-- `DELETE /blockly/project/delete/<projectId>`
-  - 权限：`blockly:project:save`，需登录
-  - 描述：删除当前用户拥有的项目
+所有代码字段均可为空；当语言为 MCL 时前端会写入 `mcl_code` 并保持其他字段为空。
 
 ---
 
-## 监控（Monitor）
+## 3. 随机性检测任务 API
 
-- `GET /monitor/server`
-  - 权限：`monitor:server:list`
-  - 描述：获取服务器信息（CPU/内存/磁盘等）
+这些接口与 `randomness-master/tools/rddetector` 交互，用于生成样本、运行 15 项 GM/T 检测，并存储在 `sys_randomness_task` 表中。
 
-- 登录日志（Logininfor）
-  - `GET /monitor/logininfor/list`（分页查询，需 `monitor:logininfor:list`）
-  - `POST /monitor/logininfor/export`（导出，需 `monitor:logininfor:export`）
-  - `DELETE /monitor/logininfor/<ids>`（批量删除，需 `monitor:logininfor:remove`）
-  - `DELETE /monitor/logininfor/clean`（清空，需 `monitor:logininfor:remove`）
+| 方法 | 路径 | 权限 | 描述 |
+| --- | --- | --- | --- |
+| `POST` | `/blockly/randomness/run` | `blockly:randomness:run` | 同步执行：任务完成后直接返回结果，适合小样本 |
+| `POST` | `/blockly/randomness/start` | `blockly:randomness:run` | 异步执行：返回 `job_id`，需配合 `status`/`result` 查询 |
+| `GET` | `/blockly/randomness/status/<jobId>` | `blockly:randomness:run` | 查询作业状态 |
+| `GET` | `/blockly/randomness/result/<jobId>` | `blockly:randomness:run` | 获取作业最终结果（含 15 项测试） |
+| `GET` | `/blockly/randomness/tasks` | `blockly:randomness:run` | 获取当前用户最近任务（分页） |
+| `GET` | `/blockly/randomness/suggest/<projectId>` | `blockly:randomness:run` | 根据项目类型给出样本大小/测试建议 |
 
-- 操作日志（Operlog）
-  - `GET /monitor/operlog/list`（分页查询，需 `monitor:operlog:list`）
-  - `POST /monitor/operlog/export`（导出，需 `monitor:operlog:EXPORT`）
-  - `DELETE /monitor/operlog/<ids>`（批量删除，需 `monitor:operlog:remove`）
-  - `DELETE /monitor/operlog/clean`（清空，需 `monitor:operlog:remove`）
+### 3.1 新建任务（同步）
+
+```http
+POST /api/blockly/randomness/run
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{
+  "project_id": "c7f6e9c4-4134-4d07-8f7b-53dbacd5e645",
+  "sample_bytes": 1000000,
+  "generator": {
+    "language": "python",
+    "entry": "generate_random_bytes",
+    "arguments": {"seed": 123}
+  },
+  "tests": ["monobit", "block_frequency", "linear_complexity"],
+  "notes": "GPU 路径"
+}
+```
+
+字段说明：
+
+- `sample_bytes`：生成的样本长度（字节）。默认 1_000_000。
+- `generator.entry`：项目代码中用于生成随机字节的函数名，后端使用 Pyodide/Python 执行。
+- `tests`：可选。缺省则运行标准 15 项；支持的标识与 `randomness-master/structs.go` 中枚举一致。
+- `notes`：用户自定义备注，将写入 `sys_randomness_task.notes`。
+
+同步接口的 `data` 字段直接返回 `RandomnessReport`，结构如下：
+
+```json
+{
+  "job_id": "a3e90812-bbbd-4d8f-b161-8eb4f6fb594c",
+  "status": "finished",
+  "total_tests": 15,
+  "failed": 1,
+  "tests": [
+    {
+      "name": "linear_complexity",
+      "p_value": 0.7345,
+      "passed": true,
+      "details": {
+        "method": "lcplt-gpu",
+        "bits": 1048576,
+        "duration_ms": 82
+      }
+    }
+  ]
+}
+```
+
+### 3.2 异步任务 + 轮询
+
+```http
+POST /api/blockly/randomness/start
+{ ...与 run 相同的 body... }
+```
+
+响应：`{ code: 200, data: { job_id, status } }`
+
+轮询：
+
+- `GET /blockly/randomness/status/<jobId>`
+
+  ```json
+  {
+    "code": 200,
+    "data": {
+      "job_id": "a3e9...",
+      "status": "running",
+      "progress": 0.46,
+      "updated_at": "2024-07-15T12:01:22Z"
+    }
+  }
+  ```
+
+- `GET /blockly/randomness/result/<jobId>`：成功后返回与同步接口相同的报告；若尚未完成返回 409。
+
+### 3.3 建议接口
+
+`GET /blockly/randomness/suggest/<projectId>` 根据项目 `metadata.language` 与历史任务，为用户推算：
+
+```json
+{
+  "recommended_bytes": 2000000,
+  "estimated_duration_sec": 95,
+  "gpu_required": true,
+  "test_set": ["monobit", "block_frequency", "linear_complexity"],
+  "reason": "语言:python, 目标:SM3, 近三次测试全部通过"
+}
+```
+
+### 3.4 任务列表
+
+```http
+GET /api/blockly/randomness/tasks?pageNum=1&pageSize=10
+```
+
+返回分页对象，`rows` 中包含：`job_id`、`project_id`、`status`、`total_tests`、`failed`、`duration_ms`、`created_at`、`updated_at`、`notes`。
 
 ---
 
-## 系统管理（示例）
+## 4. 任务状态机
 
-以下为常用接口概览，字段详见实体 `SysUser`、`SysMenu` 等：
+| 状态 | 说明 | 触发条件 |
+| --- | --- | --- |
+| `pending` | 已入队，等待调度 | `start` 接口入库后 |
+| `running` | rddetector 正在分析 | 子进程启动成功 |
+| `finished` | 全部测试成功/完成 | 正常结束，`failed` 字段指出失败数量 |
+| `failed` | rddetector 或样本生成失败 | 捕获异常并写入 `error` 字段 |
+| `canceled` | 用户/系统终止 | 预留接口（未对外暴露） |
 
-- 用户（User）
-  - `GET /system/user/list`（分页查询，需 `system:user:list`）
-  - `GET /system/user/<id>`（详情，需 `system:user:query`）
-  - `POST /system/user`（新增，需 `system:user:add`）
-  - `PUT /system/user`（修改，需 `system:user:edit`）
-  - `DELETE /system/user/<ids>`（批量删除，需 `system:user:remove`）
-  - `POST /system/user/export`（导出，需 `system:user:export`）
-  - `POST /system/user/importData`（导入，需 `system:user:import`）
-  - `POST /system/user/importTemplate`（下载导入模板，需登录）
-  - `PUT /system/user/resetPwd`（重置密码，需 `system:user:resetPwd`）
-  - `PUT /system/user/changeStatus`（修改状态，需 `system:user:edit`）
-  - `GET /system/user/authRole/<id>`（查询用户角色，需 `system:user:query`）
-  - `PUT /system/user/authRole`（分配角色，需 `system:user:grant`）
+持久化字段：
 
-- 个人资料（Profile）
-  - `GET /system/user/profile`（需登录）
-  - `PUT /system/user/profile`（需登录）
-  - `PUT /system/user/profile/updatePwd`（需登录）
-  - `POST /system/user/profile/avatar`（上传头像，需登录）
-
-- 菜单（Menu）
-  - `GET /system/menu/list`（需 `system:menu:list`）
-  - `GET /system/menu/<id>`（需 `system:menu:query`）
-  - `GET /system/menu/treeselect`（菜单下拉树）
-  - `GET /system/menu/roleMenuTreeselect/<id>`（角色菜单树）
-  - `POST /system/menu`（新增，需 `system:menu:add`）
-  - `PUT /system/menu`（修改，需 `system:menu:edit`）
-  - `DELETE /system/menu/<id>`（删除，需 `system:menu:remove`）
+```text
+sys_randomness_task
+├─ job_id (UUID)
+├─ user_id
+├─ project_id
+├─ sample_bytes
+├─ tests (JSON 数组)
+├─ status / failed / total_tests
+├─ result (JSON) / error (TEXT)
+├─ duration_ms / gpu (bool)
+└─ created_time / updated_time
+```
 
 ---
 
-## 请求与响应约定
+## 5. 监控与系统接口（概览）
 
-- 认证：绝大多数业务接口需要 `Authorization: Bearer <token>`
-- 响应统一：
-  - 成功：`{ code: 200, msg?: string, data?: any }`
-  - 失败：`{ code: 非 200, msg: string, data?: any }`
-- 分页响应：`TableResponse` 格式，通常包含 `rows` 与分页元数据
-- 字段校验：基于 Pydantic 的 `BodyValidator`/`QueryValidator`/`PathValidator`
+核心仍沿用 RuoYi 权限体系：
+
+- 监控：`/monitor/server`、`/monitor/logininfor/*`、`/monitor/operlog/*`
+- 用户/角色/菜单/部门：`/system/user/*`、`/system/role/*`、`/system/menu/*` 等。
+
+这些接口保持原版语义，详细字段可参考 `owl_admin/controller/system` 目录或 RuoYi 官方文档。
 
 ---
 
-## 开发提示
+## 6. 调试建议
 
-- 开发环境下前端请求形如：`/api/blockly/project/list` → 由代理转发到后端 `http://localhost:9001/blockly/project/list`
-- 涉及权限的接口需登录并具备对应的 `HasPerm` 权限标识
-- 如需更多模块接口（字典、部门、角色等），可参考 `owl_admin/controller/system` 目录下对应文件定义
+- 需要 GPU 结果时，启动后端前设置 `LCPLT_GPU=gpu`、`Path=<randomness-master>/gpu/bin;%Path%`。
+- 若 `run` 返回 `RDD_NOT_FOUND`，查看后端日志确认 `tools/rddetector` 是否成功编译。
+- 避免在同一项目中并发触发多个 `start`，否则样本目录会被竞争，建议序列化或在请求体中提供 `job_alias` 做幂等控制。
+- 建议在 Postman 中保存一套 `project_id` + `generator.entry` 的请求模板，减少调试时间。
+
+---
+
+## 7. 版本兼容
+
+| 版本 | 说明 |
+| --- | --- |
+| `>= 0.6` | `randomness/run` 默认开启 GPU 路径，当 `sample_bytes` < `LCPLT_MIN_BITS` 时自动回落 |
+| `>= 0.5` | `suggest` 接口可根据历史任务返回推荐配置 |
+| `>= 0.4` | `tasks` 接口改为分页，兼容旧字段 |
+
+> 对旧版本前端的兼容：若缺少 `generator` 字段，后端会默认调用 `generate_random_bytes(n)`，但建议前端显式传递以避免歧义。
