@@ -3,8 +3,10 @@
 !.gitignore
 !README.md
 !API.md
-!16blockly/
 !ruoyi-vue-flask-master/
+!RuoYi-Vue3/
+!lcplt/
+!randomness-master/
 
 # 16blockly 前端构建与依赖产物
 16blockly/node_modules/
