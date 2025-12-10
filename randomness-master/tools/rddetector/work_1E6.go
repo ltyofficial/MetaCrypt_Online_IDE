@@ -1,10 +1,16 @@
 package main
 
 import (
-	"github.com/Trisia/randomness"
+	"fmt"
 	"log"
 	"os"
 	"path"
+	"path/filepath"
+	"syscall"
+	"unsafe"
+
+	"github.com/Trisia/randomness"
+	gpulc "github.com/Trisia/randomness/gpu"
 )
 
 // Header_1E6 1_000_000 比特样本检测
@@ -70,6 +76,9 @@ func worker_1E6(jobs <-chan string, out chan<- *R) {
 		buf, _ := os.ReadFile(filename)
 		bits := randomness.B2bitArr(buf)
 
+		df, _ := os.Create(filepath.Join("tools", "rddetector", "lcplt_debug.log"))
+		defer df.Close()
+
 		PArr := make([]float64, 0, 64)
 		QArr := make([]float64, 0, 64)
 
@@ -100,8 +109,60 @@ func worker_1E6(jobs <-chan string, out chan<- *R) {
 		QArr = append(QArr, q)
 		log.Printf("[%s] 扑克检测 m=8 P: %.5f Q: %.5f", filename, p, q)
 
-		// 下文中不再需要比特数组，释放以节约内存。
-		buf = nil
+		// 保留字节数据用于 GPU 线性复杂度字节路径
+		os.Setenv("LCPLT_GPU", "gpu")
+		os.Setenv("LCPLT_MIN_BITS", "0")
+		fmt.Fprintf(df, "MARKER before GPU call\n")
+		fmt.Fprintf(df, "gpu.Supported=%v\n", gpulc.Supported())
+		if res, err := gpulc.LinearComplexityBytes(buf, len(buf)*8, 500, gpulc.SchemeAuto); err == nil {
+			fmt.Fprintf(df, "TIMINGS total=%.3f h2d=%.3f kernel=%.3f d2h=%.3f block=%d bits=%d\n", res.Timings.TotalMs, res.Timings.H2D, res.Timings.Kernel, res.Timings.D2H, 500, len(buf)*8)
+		} else {
+			fmt.Fprintf(df, "GPU debug call error: %v\n", err)
+		}
+		dll, derr := syscall.LoadDLL("lcplt_cuda.dll")
+		if derr == nil {
+			proc, perr := dll.FindProc("lcplt_run")
+			if perr == nil {
+				bitLen := len(buf) * 8
+				usable := (bitLen / 500) * 500
+				words := (usable + 63) / 64
+				packed := make([]uint64, words)
+				for i := 0; i < usable; i++ {
+					b := i >> 3
+					bit := 7 - (i & 7)
+					if (buf[b]>>bit)&1 == 1 {
+						w := i >> 6
+						off := uint(i & 63)
+						packed[w] |= 1 << off
+					}
+				}
+				type timings struct{ TotalMs, H2DMs, KernelMs, D2HMs float64 }
+				type stats struct {
+					PValue          float64
+					QValue          float64
+					Histogram       [7]float64
+					Timings         timings
+					Scheme          int32
+					ThreadsPerBlock int32
+					WordsPerThread  int32
+				}
+				st := &stats{}
+				rc, _, _ := proc.Call(
+					uintptr(unsafe.Pointer(&packed[0])),
+					uintptr(uint64(usable)),
+					uintptr(uintptr(500)),
+					uintptr(uintptr(0)),
+					uintptr(unsafe.Pointer(st)),
+				)
+				if rc == 0 {
+					fmt.Fprintf(df, "SYS TIMINGS total=%.3f h2d=%.3f kernel=%.3f d2h=%.3f block=%d bits=%d\n", st.Timings.TotalMs, st.Timings.H2DMs, st.Timings.KernelMs, st.Timings.D2HMs, 500, usable)
+					log.Printf("[lcplt] SYS TIMINGS total=%.3f h2d=%.3f kernel=%.3f d2h=%.3f block=%d bits=%d", st.Timings.TotalMs, st.Timings.H2DMs, st.Timings.KernelMs, st.Timings.D2HMs, 500, usable)
+				} else {
+					fmt.Fprintf(df, "SYS call failed rc=%d\n", rc)
+					log.Printf("[lcplt] SYS call failed rc=%d", rc)
+				}
+			}
+		}
 
 		// [4] 重叠子序列检测
 		p1, p2, q1, q2 := randomness.OverlappingTemplateMatchingProto(bits, 3)
@@ -190,11 +251,11 @@ func worker_1E6(jobs <-chan string, out chan<- *R) {
 		log.Printf("[%s] 近似熵检测 m=5 P: %.5f Q: %.5f", filename, p, q)
 
 		// [13] 线性复杂度检测
-		p, q = randomness.LinearComplexityProto(bits, 500)
+		p, q = randomness.LinearComplexityTestBytes(buf, 500)
 		PArr = append(PArr, p)
 		QArr = append(QArr, q)
 		log.Printf("[%s] 线性复杂度检测 m=500 P: %.5f Q: %.5f", filename, p, q)
-		p, q = randomness.LinearComplexityProto(bits, 1000)
+		p, q = randomness.LinearComplexityTestBytes(buf, 1000)
 		PArr = append(PArr, p)
 		QArr = append(QArr, q)
 		log.Printf("[%s] 线性复杂度检测 m=1000 P: %.5f Q: %.5f", filename, p, q)

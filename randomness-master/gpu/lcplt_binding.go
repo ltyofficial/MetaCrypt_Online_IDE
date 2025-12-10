@@ -4,7 +4,7 @@ package gpu
 
 /*
 #cgo windows CFLAGS: -I${SRCDIR}/../../lcplt/include
-#cgo windows LDFLAGS: -L${SRCDIR}/bin -llcplt_cuda
+#cgo windows LDFLAGS: -L${SRCDIR}/bin -l:lcplt_cuda.lib
 #cgo linux CFLAGS: -I${SRCDIR}/../../lcplt/include
 #cgo linux LDFLAGS: -L${SRCDIR}/bin -llcplt_cuda
 #include "lcplt/api.h"

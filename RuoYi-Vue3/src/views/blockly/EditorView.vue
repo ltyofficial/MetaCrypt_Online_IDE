@@ -17,7 +17,6 @@
     <label class="btn" style="display:inline-flex; align-items:center; gap:6px;">
       <input type="checkbox" v-model="autoSaveEnabled" /> 自动保存
     </label>
-    <span v-if="lastSaveTime" class="save-status">已于{{ lastSaveTime }}保存</span>
     <span v-if="saveError" class="save-status error">{{ saveError }}</span>
     <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
       <label>算法类型</label>
@@ -38,6 +37,12 @@
       </div>
       <div class="right">
         <textarea v-model="text" class="code" placeholder="代码或XML显示区"></textarea>
+        <div class="run-bar">
+          <button class="btn" @click="onGenerate">生成代码</button>
+          <button class="btn" v-if="lang === 'javascript'" @click="runJsCode">运行 JavaScript</button>
+          <button class="btn" v-if="lang === 'python'" :disabled="pyodideLoading" @click="runPythonCode">{{ pyodideLoading ? '初始化中...' : '运行 Python' }}</button>
+          <button class="btn" v-if="lang === 'mcl'" disabled>运行 MCL（暂不支持）</button>
+        </div>
       </div>
     </div>
 
@@ -48,6 +53,15 @@
         <div class="name-actions">
           <button class="btn" @click="cancelNameDialog">取消</button>
           <button class="btn" @click="confirmNameAndSave">确认并保存</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="showRunDialog" class="name-dialog-mask" @click.self="closeRunDialog">
+      <div class="name-dialog">
+        <div class="name-title">运行结果</div>
+        <div class="run-output"><pre>{{ runOutput }}</pre></div>
+        <div class="name-actions">
+          <button class="btn" @click="closeRunDialog">关闭</button>
         </div>
       </div>
     </div>
@@ -74,6 +88,10 @@ const showNameDialog = ref(false)
 const nameInput = ref('')
 const algoType = ref('unknown')
 const primitiveName = ref('')
+const showRunDialog = ref(false)
+const runOutput = ref('')
+const pyodideLoading = ref(false)
+let pyodide = null
 
 function onGenerate() {
   if (!editorRef.value) return
@@ -280,7 +298,7 @@ onMounted(() => { loadProject() })
 .save-status.error { color: #ff6b6b; }
 .content {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 3fr 1fr;
   gap: 12px;
 }
 .left {
@@ -297,9 +315,75 @@ onMounted(() => { loadProject() })
   padding: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
+.run-bar { display:flex; gap:8px; margin-top:8px; }
+.run-output { max-height: 50vh; overflow:auto; border:1px solid var(--el-border-color, #dcdfe6); border-radius:6px; padding:8px; background:#0b1220; color:#e6f2ff; }
 .name-dialog-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display:flex; align-items:center; justify-content:center; }
 .name-dialog { width: 420px; max-width: 90vw; background: #fff; border-radius: 8px; padding: 12px; }
 .name-title { font-weight: 600; margin-bottom: 8px; }
 .name-input { width: 100%; height: 32px; border: 1px solid var(--el-border-color, #dcdfe6); border-radius: 6px; padding: 0 8px; }
 .name-actions { display:flex; gap:8px; justify-content:flex-end; margin-top: 12px; }
 </style>
+function ensurePyodide() {
+  if (pyodide) return Promise.resolve(pyodide)
+  if (pyodideLoading.value) return new Promise((r) => {
+    const timer = setInterval(() => { if (pyodide) { clearInterval(timer); r(pyodide) } }, 200)
+  })
+  pyodideLoading.value = true
+  return new Promise((resolve, reject) => {
+    if (!window.loadPyodide) {
+      const s = document.createElement('script')
+      s.src = 'https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js'
+      s.onload = async () => {
+        try { pyodide = await window.loadPyodide(); resolve(pyodide) }
+        catch (e) { reject(e) }
+        finally { pyodideLoading.value = false }
+      }
+      s.onerror = (e) => { pyodideLoading.value = false; reject(e) }
+      document.head.appendChild(s)
+    } else {
+      window.loadPyodide().then((inst) => { pyodide = inst; pyodideLoading.value = false; resolve(pyodide) }).catch((e) => { pyodideLoading.value = false; reject(e) })
+    }
+  })
+}
+
+function closeRunDialog() { showRunDialog.value = false }
+
+function getCurrentCode() {
+  let code = (text.value || '')
+  if (!code && editorRef.value) code = editorRef.value.generateCode(lang.value) || ''
+  return code
+}
+
+function runJsCode() {
+  const code = getCurrentCode()
+  let output = ''
+  const orig = console.log
+  console.log = function(...args) { output += args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ') + '\n'; orig.apply(console, args) }
+  try {
+    const result = eval(code)
+    if (result !== undefined && result !== null) output += String(result) + '\n'
+    runOutput.value = output || '[无输出]'
+  } catch (e) {
+    runOutput.value = '错误: ' + (e && e.message ? e.message : String(e))
+  } finally {
+    console.log = orig
+  }
+  showRunDialog.value = true
+}
+
+async function runPythonCode() {
+  try {
+    const inst = await ensurePyodide()
+    let code = getCurrentCode()
+    code = injectPrimitives(code, algoType.value)
+    inst.runPython(`\nimport sys\nfrom io import StringIO\nsys.stdout = StringIO()`)
+    const result = inst.runPython(code)
+    const stdout = inst.runPython('sys.stdout.getvalue()')
+    let output = stdout || ''
+    if (result !== undefined && result !== null) output += String(result) + '\n'
+    runOutput.value = output || '[无输出]'
+  } catch (e) {
+    runOutput.value = '错误: ' + (e && e.message ? e.message : String(e))
+  }
+  showRunDialog.value = true
+}

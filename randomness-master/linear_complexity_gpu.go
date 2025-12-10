@@ -74,6 +74,7 @@ func loadLcpltConfig() lcpltConfig {
 
 func tryLCPLTGPU(bits []bool, blockLen int) (float64, float64, bool) {
 	if !gpulc.Supported() {
+		log.Printf("[lcplt] GPU not supported (cgo)")
 		return 0, 0, false
 	}
 
@@ -84,15 +85,18 @@ func tryLCPLTGPU(bits []bool, blockLen int) (float64, float64, bool) {
 	}
 
 	if cfg.mode == lcpltModeCPU {
+		log.Printf("[lcplt] GPU disabled by config")
 		return 0, 0, false
 	}
 
+	log.Printf("[lcplt] cfg mode=%s minBits=%d usable=%d", cfg.mode, cfg.minBits, usable)
 	if cfg.mode == lcpltModeGPU || (cfg.mode == lcpltModeAuto && usable >= cfg.minBits) {
 		res, err := gpulc.LinearComplexity(bits[:usable], blockLen, cfg.scheme)
 		if err != nil {
 			log.Printf("[lcplt] GPU fallback: %v", err)
 			return 0, 0, false
 		}
+		log.Printf("[lcplt] TIMINGS total=%.3f h2d=%.3f kernel=%.3f d2h=%.3f block=%d bits=%d", res.Timings.TotalMs, res.Timings.H2D, res.Timings.Kernel, res.Timings.D2H, blockLen, usable)
 		return res.P, res.Q, true
 	}
 
@@ -101,6 +105,7 @@ func tryLCPLTGPU(bits []bool, blockLen int) (float64, float64, bool) {
 
 func tryLCPLTGPUBytes(data []byte, blockLen int) (float64, float64, bool) {
 	if !gpulc.Supported() {
+		log.Printf("[lcplt] GPU not supported (cgo)")
 		return 0, 0, false
 	}
 
@@ -112,15 +117,18 @@ func tryLCPLTGPUBytes(data []byte, blockLen int) (float64, float64, bool) {
 
 	cfg := getLcpltConfig()
 	if cfg.mode == lcpltModeCPU {
+		log.Printf("[lcplt] GPU disabled by config")
 		return 0, 0, false
 	}
 
+	log.Printf("[lcplt] cfg mode=%s minBits=%d usable=%d", cfg.mode, cfg.minBits, usable)
 	if cfg.mode == lcpltModeGPU || (cfg.mode == lcpltModeAuto && usable >= cfg.minBits) {
 		res, err := gpulc.LinearComplexityBytes(data, usable, blockLen, cfg.scheme)
 		if err != nil {
 			log.Printf("[lcplt] GPU fallback (bytes): %v", err)
 			return 0, 0, false
 		}
+		log.Printf("[lcplt] TIMINGS total=%.3f h2d=%.3f kernel=%.3f d2h=%.3f block=%d bits=%d", res.Timings.TotalMs, res.Timings.H2D, res.Timings.Kernel, res.Timings.D2H, blockLen, usable)
 		return res.P, res.Q, true
 	}
 

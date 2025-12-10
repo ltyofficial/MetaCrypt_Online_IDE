@@ -93,11 +93,16 @@ def _ensure_rddetector() -> str:
     tool_dir = os.path.join(root, 'tools', 'rddetector')
     exe_name = 'rddetector.exe' if os.name == 'nt' else 'rddetector'
     exe_path = os.path.join(tool_dir, exe_name)
-    if os.path.isfile(exe_path):
+    force = (os.environ.get('RDD_FORCE_REBUILD', '').strip() == '1')
+    if os.path.isfile(exe_path) and not force:
         return exe_path
-    # 尝试编译
+    # 尝试编译（启用 CGO 并确保 DLL 路径可见）
     try:
-        subprocess.run(['go', 'build', '-o', exe_name, '.'], cwd=tool_dir, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        env = os.environ.copy()
+        env['CGO_ENABLED'] = '1'
+        bin_dir = os.path.join(_resolve_randomness_root(), 'gpu', 'bin')
+        env['PATH'] = bin_dir + os.pathsep + env.get('PATH', '')
+        subprocess.run(['go', 'build', '-o', exe_name, '.'], cwd=tool_dir, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     except Exception as e:
         raise RuntimeError(f'rddetector 编译失败: {e}')
     if not os.path.isfile(exe_path):
@@ -140,11 +145,59 @@ def _generate_samples(python_code: Optional[str], js_code: Optional[str], mcl_co
 
 
 def _run_rddetector(exe_path: str, input_dir: str, output_csv: str, threads: int = 2):
-    """运行 rddetector 测试工具"""
+    """运行 rddetector 测试工具，返回 (stdout, stderr) 文本"""
     cmd = [exe_path, '-i', input_dir, '-o', output_csv, '-n', str(threads)]
-    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    env = os.environ.copy()
+    # 确保运行时能找到 lcplt_cuda.dll
+    bin_dir = os.path.join(_resolve_randomness_root(), 'gpu', 'bin')
+    env['PATH'] = bin_dir + os.pathsep + env.get('PATH', '')
+    # 强制 GPU 路径并放宽最小比特阈值，确保 TIMINGS 可写入日志供前端展示
+    env.setdefault('LCPLT_GPU', 'gpu')
+    env.setdefault('LCPLT_MIN_BITS', '0')
+    proc = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     if not os.path.isfile(output_csv):
         raise RuntimeError('rddetector 未生成报告（请确保样本位数为 20000/1000000/100000000）')
+    out = (proc.stdout or b'').decode('utf-8', errors='ignore')
+    err = (proc.stderr or b'').decode('utf-8', errors='ignore')
+    return out, err
+
+
+def _infer_lcplt_method(sample_bits: int, stdout_text: str, stderr_text: str) -> str:
+    """根据日志与环境判定 LC-PLT 使用模式：优先依据 TIMINGS 行，其次回退为 CPU"""
+    text = (stdout_text or '') + '\n' + (stderr_text or '')
+    timings_present = 'TIMINGS total=' in text
+    fallback = 'GPU fallback' in text
+    if timings_present:
+        return 'lcplt-gpu'
+    if fallback:
+        return 'lcplt-cpu'
+    # 无计时行与无回退日志时，进一步检查 CGO 与 DLL 可用性，不满足则认定 CPU
+    cgo_enabled = (os.environ.get('CGO_ENABLED', '').strip() == '1')
+    dll_path = os.path.join(_resolve_randomness_root(), 'gpu', 'bin', 'lcplt_cuda.dll')
+    dll_exists = os.path.isfile(dll_path)
+    if not cgo_enabled or not dll_exists:
+        return 'lcplt-cpu'
+    # 若仍无法判定，保守返回 CPU，避免误报 GPU
+    return 'lcplt-cpu'
+
+
+def _extract_lcplt_timings(stdout_text: str, stderr_text: str) -> Dict[str, float]:
+    import re
+    ret = {}
+    text = (stdout_text or '') + '\n' + (stderr_text or '')
+    m = re.findall(r"\[lcplt\] TIMINGS total=([0-9.]+) h2d=([0-9.]+) kernel=([0-9.]+) d2h=([0-9.]+)", text)
+    if m:
+        try:
+            t, h, k, d = m[-1]
+            ret = {
+                'total_ms': float(t),
+                'h2d_ms': float(h),
+                'kernel_ms': float(k),
+                'd2h_ms': float(d),
+            }
+        except Exception:
+            ret = {}
+    return ret
 
 
 # _parse_csv_report 已移动至 randomness_utils.py，作为纯函数供路由调用与单元测试使用
@@ -269,7 +322,7 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
             return
         csv_path = os.path.join(tmpdir, 'report.csv')
         try:
-            _run_rddetector(exe, tmpdir, csv_path, threads=2)
+            out_txt, err_txt = _run_rddetector(exe, tmpdir, csv_path, threads=2)
         except Exception as e:
             err = json.dumps({
                 'userMessage': '测试工具运行失败，请稍后重试或联系协助者',
@@ -306,10 +359,19 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'error': err,
             })
             return
+        method_val = _infer_lcplt_method(sample_bits, out_txt, err_txt)
+        timings = _extract_lcplt_timings(out_txt, err_txt)
+        if method_val == 'lcplt-gpu':
+            current_app.logger.info('LC-PLT: GPU 已启用 (sample_bits=%d)', sample_bits)
+        else:
+            current_app.logger.info('LC-PLT: 使用 CPU 模式 (sample_bits=%d)', sample_bits)
+
         result.update({
             'jobId': job_id,
             'projectId': project_id,
             'sampleBits': sample_bits,
+            'method': method_val,
+            'lcpltTimings': timings,
         })
         _JOBS[job_id] = { 'status': 'done', 'result': result, 'tmpdir': tmpdir }
 
@@ -326,6 +388,10 @@ def _start_job(job_id: str, user_id: int, project_id: str, sample_bits: int):
                 'total_tests': result.get('summary', {}).get('totalTests'),
                 'evaluated_tests': result.get('summary', {}).get('evaluated'),
                 'pass_rate': result.get('summary', {}).get('passRate'),
+                'lcplt_total_ms': (result.get('lcpltTimings') or {}).get('total_ms'),
+                'lcplt_h2d_ms': (result.get('lcpltTimings') or {}).get('h2d_ms'),
+                'lcplt_kernel_ms': (result.get('lcpltTimings') or {}).get('kernel_ms'),
+                'lcplt_d2h_ms': (result.get('lcpltTimings') or {}).get('d2h_ms'),
             })
         except Exception as e:
             err = json.dumps({
@@ -546,6 +612,7 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
 
         # 5. 运行 rddetector
         try:
+            os.environ['RDD_FORCE_REBUILD'] = '1'
             exe = _ensure_rddetector()
         except Exception as e:
             err = json.dumps({
@@ -565,7 +632,7 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
             return
         csv_path = os.path.join(tmpdir, 'report.csv')
         try:
-            _run_rddetector(exe, tmpdir, csv_path, threads=2)
+            out_txt, err_txt = _run_rddetector(exe, tmpdir, csv_path, threads=2)
         except Exception as e:
             err = json.dumps({
                 'userMessage': '测试工具运行失败，请稍后重试或联系协助者',
@@ -602,6 +669,13 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
                 'error': err,
             })
             return
+        method_val = _infer_lcplt_method(n_bits, out_txt, err_txt)
+        timings = _extract_lcplt_timings(out_txt, err_txt)
+        if method_val == 'lcplt-gpu':
+            current_app.logger.info('LC-PLT: GPU 已启用 (n_bits=%d)', n_bits)
+        else:
+            current_app.logger.info('LC-PLT: 使用 CPU 模式 (n_bits=%d)', n_bits)
+
         result.update({
             'jobId': job_id,
             'projectId': dto.project_id,
@@ -611,6 +685,8 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
             'nBits': n_bits,
             'mSeq': m_seq,
             'algorithmType': algo_type,
+            'method': method_val,
+            'lcpltTimings': timings,
         })
         _JOBS[job_id] = { 'status': 'done', 'result': result, 'tmpdir': tmpdir }
 
@@ -742,7 +818,26 @@ def blockly_randomness_result(jobId: str) -> AjaxResponse:
                 return AjaxResponse.from_error(msg='未找到任务')
             if not resj:
                 return AjaxResponse.from_error(msg='任务未完成')
-            return _ajax_success('查询成功', json.loads(resj))
+            ret = json.loads(resj)
+            if 'method' not in ret:
+                sample_bits = int(ret.get('sampleBits') or ret.get('nBits') or 0)
+                m = _infer_lcplt_method(sample_bits, '', '')
+                ret['method'] = m
+            if not ret.get('lcpltTimings'):
+                po = SysRandomnessTaskMapper.select_by_job_id(jobId)
+                if po:
+                    t_total = getattr(po, 'lcplt_total_ms', None)
+                    t_h2d = getattr(po, 'lcplt_h2d_ms', None)
+                    t_kernel = getattr(po, 'lcplt_kernel_ms', None)
+                    t_d2h = getattr(po, 'lcplt_d2h_ms', None)
+                    if any(v is not None for v in [t_total, t_h2d, t_kernel, t_d2h]):
+                        ret['lcpltTimings'] = {
+                            'total_ms': float(t_total) if t_total is not None else None,
+                            'h2d_ms': float(t_h2d) if t_h2d is not None else None,
+                            'kernel_ms': float(t_kernel) if t_kernel is not None else None,
+                            'd2h_ms': float(t_d2h) if t_d2h is not None else None,
+                        }
+            return _ajax_success('查询成功', ret)
         except Exception as e:
             return AjaxResponse.from_error(msg=f'查询失败: {e}')
     if info.get('status') != 'done':
@@ -833,6 +928,27 @@ def _ensure_task_table():
         db.session.commit()
     except Exception:
         db.session.rollback()
+    # 观测性字段：LC-PLT 阶段耗时（毫秒）
+    try:
+        db.session.execute(text('ALTER TABLE sys_randomness_task ADD COLUMN lcplt_total_ms DECIMAL(12,3) NULL'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+    try:
+        db.session.execute(text('ALTER TABLE sys_randomness_task ADD COLUMN lcplt_h2d_ms DECIMAL(12,3) NULL'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+    try:
+        db.session.execute(text('ALTER TABLE sys_randomness_task ADD COLUMN lcplt_kernel_ms DECIMAL(12,3) NULL'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+    try:
+        db.session.execute(text('ALTER TABLE sys_randomness_task ADD COLUMN lcplt_d2h_ms DECIMAL(12,3) NULL'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 @reg.api.route('/blockly/randomness/suggest/<string:projectId>', methods=['GET'])
 @PathValidator()
 @Log(title='随机性测试(适配器建议)', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
@@ -859,3 +975,35 @@ def blockly_randomness_suggest(projectId: str) -> AjaxResponse:
     else:
         adapter = 'hash_drbg'
     return _ajax_success('建议成功', { 'algorithmType': algo_type, 'adapterSuggested': adapter })
+
+
+@reg.api.route('/blockly/randomness/delete/<string:jobId>', methods=['DELETE', 'POST'])
+@PathValidator()
+@Log(title='删除随机性测试任务', business_type=BusinessType.DELETE, is_save_request_data=True, is_save_response_data=True)
+@JsonSerializer()
+def blockly_randomness_delete(jobId: str) -> AjaxResponse:
+    login_user = SecurityUtil.get_login_user()
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
+    try:
+        _ensure_task_table()
+        task = SysRandomnessTaskMapper.select_by_job_id(jobId)
+        if not task:
+            return AjaxResponse.from_error(msg='未找到任务')
+        if int(task.user_id) != uid:
+            return AjaxResponse.from_error(msg='无权限删除该任务')
+        deleted = SysRandomnessTaskMapper.delete_task(jobId)
+        _JOBS.pop(jobId, None)
+        return _ajax_success('删除成功', { 'deleted': deleted })
+    except Exception as e:
+        return AjaxResponse.from_error(msg=f'删除失败: {e}')
+
+# 兼容携带 /api 前缀的路由配置
+@reg.api.route('/api/blockly/randomness/delete/<string:jobId>', methods=['DELETE', 'POST'])
+@PathValidator()
+@Log(title='删除随机性测试任务(/api兼容)', business_type=BusinessType.DELETE, is_save_request_data=True, is_save_response_data=True)
+@JsonSerializer()
+def blockly_randomness_delete_api(jobId: str) -> AjaxResponse:
+    return blockly_randomness_delete(jobId)

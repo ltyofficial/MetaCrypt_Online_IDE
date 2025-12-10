@@ -296,3 +296,7 @@ class SysRandomnessTaskPo(db.Model):
     total_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='测试总数')
     evaluated_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='参与统计的测试数')
     pass_rate: Mapped[Optional[float]] = mapped_column(DECIMAL(6, 5), comment='通过率')
+    lcplt_total_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT总耗时(ms)')
+    lcplt_h2d_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT H2D(ms)')
+    lcplt_kernel_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT Kernel(ms)')
+    lcplt_d2h_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT D2H(ms)')

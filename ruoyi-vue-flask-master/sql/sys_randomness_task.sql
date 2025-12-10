@@ -34,3 +34,10 @@ ALTER TABLE `sys_randomness_task`
   ADD KEY `idx_user_project` (`user_id`, `project_id`);
 
 ALTER TABLE sys_randomness_task MODIFY COLUMN error MEDIUMTEXT;
+ALTER TABLE sys_randomness_task ADD COLUMN lcplt_total_ms DECIMAL(12,3) NULL COMMENT 'LCplt总耗时(毫秒)';
+ALTER TABLE sys_randomness_task ADD COLUMN lcplt_h2d_ms DECIMAL(12,3) NULL COMMENT 'LCplt主机到设备耗时(毫秒)';
+ALTER TABLE sys_randomness_task ADD COLUMN lcplt_d2h_ms DECIMAL(12,3) NULL COMMENT 'LCplt设备到主机耗时(毫秒)';
+ALTER TABLE sys_randomness_task ADD COLUMN lcplt_kernel_ms DECIMAL(12,3) NULL COMMENT 'LCplt内核耗时(毫秒)';
+
+
+

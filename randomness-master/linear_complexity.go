@@ -11,6 +11,7 @@
 package randomness
 
 import (
+	"log"
 	"math"
 )
 
@@ -29,6 +30,7 @@ func LinearComplexityTest(bits []bool) (float64, float64) {
 // data: 待检测序列
 // m: m长度
 func LinearComplexityTestBytes(data []byte, m int) (float64, float64) {
+	log.Printf("[lcplt] entry LinearComplexityTestBytes m=%d bytes=%d", m, len(data))
 	if p, q, ok := tryLCPLTGPUBytes(data, m); ok {
 		return p, q
 	}
@@ -43,7 +45,9 @@ func LinearComplexityProto(bits []bool, m int) (float64, float64) {
 		panic("please provide valid test bits")
 	}
 
+	log.Printf("[lcplt] attempt GPU m=%d bits=%d", m, len(bits))
 	if p, q, ok := tryLCPLTGPU(bits, m); ok {
+		log.Printf("[lcplt] GPU path ok m=%d", m)
 		return p, q
 	}
 

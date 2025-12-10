@@ -1,10 +1,11 @@
 package main
 
 import (
-	"github.com/Trisia/randomness"
 	"log"
 	"os"
 	"path"
+
+	"github.com/Trisia/randomness"
 )
 
 // Header_2E4 20_000 比特样本检测

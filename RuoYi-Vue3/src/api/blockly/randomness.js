@@ -49,3 +49,21 @@ export function getRandomnessTasks() {
     method: 'get'
   })
 }
+
+// 删除随机性任务（按 jobId 删除数据库记录）
+export function deleteRandomnessTask(jobId) {
+  // 优先尝试不带前缀的路由；若 404，则回退到带 /api 前缀的路由
+  return request({
+    url: `/blockly/randomness/delete/${jobId}`,
+    method: 'post'
+  }).catch(err => {
+    const msg = (err && err.message) || ''
+    if (msg && msg.includes('系统接口404异常')) {
+      return request({
+        url: `/api/blockly/randomness/delete/${jobId}`,
+        method: 'post'
+      })
+    }
+    throw err
+  })
+}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select, update, delete
 
 from owl_admin.ext import db
 from owl_common.sqlalchemy.transaction import Transactional
@@ -64,5 +64,12 @@ class SysRandomnessTaskMapper:
             .where(SysRandomnessTaskPo.job_id == job_id)
             .values(**values)
         )
+        result = db.session.execute(stmt)
+        return int(result.rowcount or 0)
+
+    @classmethod
+    @Transactional(db.session)
+    def delete_task(cls, job_id: str) -> int:
+        stmt = delete(SysRandomnessTaskPo).where(SysRandomnessTaskPo.job_id == job_id)
         result = db.session.execute(stmt)
         return int(result.rowcount or 0)

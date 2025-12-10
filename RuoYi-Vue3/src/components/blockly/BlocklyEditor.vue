@@ -7,6 +7,7 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import * as Blockly from 'blockly/core'
+import 'blockly/blocks'
 import { javascriptGenerator } from 'blockly/javascript'
 import { pythonGenerator } from 'blockly/python'
 import MCL from '@/blockly/blockly-mcl.js'
@@ -61,17 +62,65 @@ const toolboxXml = `
     <block type="math_random_int"></block>
     <block type="math_random_float"></block>
   </category>
+  <category name="文本" colour="#5BA58C">
+    <block type="text"></block>
+    <block type="text_join"></block>
+    <block type="text_append"></block>
+    <block type="text_length"></block>
+    <block type="text_isEmpty"></block>
+    <block type="text_indexOf"></block>
+    <block type="text_charAt"></block>
+    <block type="text_getSubstring"></block>
+    <block type="text_changeCase"></block>
+    <block type="text_trim"></block>
+    <block type="text_print"></block>
+  </category>
+  <category name="列表" colour="#745BA5">
+    <block type="lists_create_with"></block>
+    <block type="lists_create_empty"></block>
+    <block type="lists_repeat"></block>
+    <block type="lists_length"></block>
+    <block type="lists_isEmpty"></block>
+    <block type="lists_indexOf"></block>
+    <block type="lists_getIndex"></block>
+    <block type="lists_setIndex"></block>
+    <block type="lists_getSublist"></block>
+    <block type="lists_split"></block>
+    <block type="lists_sort"></block>
+  </category>
   <category name="变量" colour="#A65C81" custom="VARIABLE"></category>
+  <category name="函数" colour="#A6745C" custom="PROCEDURE"></category>
   <category name="密码学" colour="#A65C5C">
+    <!-- 基础与表达式 -->
     <block type="crypto_number"></block>
-    <block type="crypto_sbox_4x4"></block>
-    <block type="crypto_sbox_def"></block>
-    <block type="crypto_sbox"></block>
-    <block type="crypto_bitwise_expr"></block>
-    <block type="crypto_bitwise_not32"></block>
     <block type="crypto_assign"></block>
     <block type="crypto_expr_infix"></block>
     <block type="crypto_get_text"></block>
+    <block type="crypto_bitwise_expr"></block>
+    <block type="crypto_bitwise_not32"></block>
+    <block type="crypto_not"></block>
+    <block type="crypto_xor"></block>
+    <block type="crypto_rotate_left"></block>
+    <block type="crypto_logic_compound"></block>
+    <block type="crypto_sbox"></block>
+    <block type="crypto_sbox_def"></block>
+    <block type="crypto_sbox_4x4"></block>
+    <block type="crypto_sbox_8x8"></block>
+    <block type="crypto_sbox_16x16"></block>
+    <block type="crypto_sm4_sbox_sub"></block>
+    <block type="crypto_iterate"></block>
+    <block type="crypto_bit_length"></block>
+    <block type="crypto_partition_to_array"></block>
+    <block type="crypto_convert_to_int"></block>
+    <block type="crypto_load_curve_params"></block>
+    <block type="crypto_load_point"></block>
+    <block type="crypto_point_double"></block>
+    <block type="crypto_ecc_add"></block>
+    <block type="crypto_ecc_multiply"></block>
+    <block type="crypto_sm3_pad_text"></block>
+    <block type="crypto_sm3_pad_hex"></block>
+    <block type="crypto_sm3_pad"></block>
+    <block type="crypto_sm3_compress"></block>
   </category>
 </xml>`
 
@@ -80,6 +129,7 @@ function initWorkspace() {
   workspace = Blockly.inject(blocklyDiv.value, {
     toolbox: toolboxXml,
     renderer: 'zelos',
+    media: '/blockly/media/',
     theme: Blockly.Themes.Classic,
     scrollbars: true,
     trashcan: true,

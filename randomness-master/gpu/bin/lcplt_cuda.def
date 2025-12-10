@@ -1,0 +1,4 @@
+EXPORTS
+lcplt_run
+lcplt_get_last_error
+

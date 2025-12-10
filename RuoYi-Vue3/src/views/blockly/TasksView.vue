@@ -2,11 +2,13 @@
   <div class="page">
   <div class="tasks">
     <div class="left">
-      <button class="nav active">随机性测试任务</button>
+      <button class="nav" :class="{ active: selectedTab === 'randomness' }" @click="selectedTab='randomness'">随机性测试任务</button>
+      <button class="nav" :class="{ active: selectedTab === 'analysis' }" @click="selectedTab='analysis'">密码算法自动化分析</button>
     </div>
     <div class="right">
+      <div v-if="selectedTab === 'randomness'">
       <div class="toolbar">
-        <input class="search" placeholder="输入任务ID进行搜索" v-model="inputJobId" />
+        <input class="search" placeholder="输入任务名称或ID进行搜索" v-model="inputJobId" />
         <div class="btns">
           <button class="btn" @click="refresh">刷新</button>
         </div>
@@ -14,16 +16,17 @@
 
       <div class="table">
         <div class="thead">
-          <span>任务ID</span><span>任务名称</span><span>状态</span><span>测试时间戳</span><span>操作</span>
+          <span>任务名称</span><span>任务ID</span><span>状态</span><span>测试时间戳</span><span>操作</span>
         </div>
         <div class="tbody">
           <div class="trow" v-for="t in filteredTasks" :key="t.jobId">
+            <span class="cell">{{ t.name || '未命名任务' }}</span>
             <span class="cell id" :title="t.jobId">{{ formatJobId(t.jobId) }}</span>
-            <span class="cell">{{ t.name }}</span>
             <span class="cell status"><span class="status-chip" :class="statusCellClass(t.rawStatus)">{{ t.status }}</span></span>
             <span class="cell time">{{ formatCNTime(t.timestamp) }}</span>
             <span class="cell">
               <button class="btn" @click="viewResult(t.jobId)">查看结果</button>
+              <button class="btn danger" style="margin-left:8px" @click="removeTask(t.jobId)">删除</button>
             </span>
           </div>
           <div class="nodata" v-if="!filteredTasks.length">No Data</div>
@@ -45,10 +48,16 @@
             </div>
             <div class="meta">
               <div><span>适配器</span><b>{{ result?.adapter ?? '-' }}</b></div>
+              <div><span>计算方式</span><b>{{ methodText }}</b></div>
+              <div v-if="timingsText"><span>LC-PLT耗时(ms)</span><b>{{ timingsText }}</b></div>
               <div><span>原语</span><b>{{ result?.primitive ?? '-' }}</b></div>
               <div><span>位数</span><b>{{ result?.nBits ?? '-' }}</b></div>
               <div><span>序列数</span><b>{{ result?.mSeq ?? '-' }}</b></div>
-              <div v-if="currentError"><span>失败原因</span><b :title="currentError">{{ formatError(currentError) }}</b></div>
+              <div v-if="metaErrorVisible"><span>失败原因</span><b :title="currentError">{{ formatError(currentError) }}</b></div>
+            </div>
+            <div v-if="chartVisible" class="chart-panel">
+              <div class="section-title">测试结果</div>
+              <div ref="chartRef" class="chart"></div>
             </div>
             <div v-if="insufficientSectionVisible" class="insuff-panel">
               <div class="section-title">随机性不足（未通过项）</div>
@@ -94,17 +103,26 @@
           </div>
         </div>
       </div>
+      </div>
+      <div v-else class="placeholder">
+        <div class="placeholder-card">
+          <div class="ph-title">功能暂未开发</div>
+          <p class="ph-desc">该功能暂未开发，敬请期待。</p>
+        </div>
+      </div>
     </div>
   </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { getRandomnessStatus, getRandomnessResult, getRandomnessTasks } from '@/api/blockly/randomness'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { getRandomnessStatus, getRandomnessResult, getRandomnessTasks, deleteRandomnessTask } from '@/api/blockly/randomness'
+import * as echarts from 'echarts'
 
+const selectedTab = ref('randomness')
 const jobId = ref(localStorage.getItem('randomness-job-id') || '')
-const inputJobId = ref(jobId.value)
+const inputJobId = ref('')
 const status = ref('')
 const result = ref(null)
 const tasks = ref([])
@@ -116,7 +134,11 @@ const errorFilter = ref('')
 const currentErrorObj = computed(() => normalizeError(currentError.value))
 const hasErrorMeta = computed(() => !!(currentErrorObj.value.meta && Object.keys(currentErrorObj.value.meta).length))
 const errorSectionVisible = computed(() => statusText.value === '失败')
+const metaErrorVisible = computed(() => statusText.value !== '成功' && !!currentError.value)
 const insufficientSectionVisible = computed(() => !!(result.value && result.value.summary && result.value.summary.pass === false))
+const chartVisible = computed(() => !!(result.value && result.value.summary && result.value.summary.pass === true && Array.isArray(result.value.tests) && result.value.tests.length > 0))
+const chartRef = ref(null)
+let chartInst = null
 const failedTests = computed(() => {
   const r = result.value
   if (!r || !Array.isArray(r.tests)) return []
@@ -128,7 +150,13 @@ const failedTests = computed(() => {
 const statusText = computed(() => {
   if (!jobId.value) return '无任务'
   if (status.value === 'running') return '未完成'
-  if (status.value === 'done') return '成功'
+  if (status.value === 'done') {
+    const passed = !!(result.value && result.value.summary && result.value.summary.pass === true)
+    const failed = !!(result.value && result.value.summary && result.value.summary.pass === false)
+    if (passed) return '成功'
+    if (failed || currentError.value) return '失败'
+    return '成功'
+  }
   if (status.value === 'error') return '失败'
   return '未完成'
 })
@@ -147,6 +175,23 @@ const passRateText = computed(() => {
   return (Number(v) * 100).toFixed(2) + '%'
 })
 
+const methodText = computed(() => {
+  const m = result.value && result.value.method
+  if (!m) return '-'
+  return m === 'lcplt-gpu' ? 'GPU' : (m === 'lcplt-cpu' ? 'CPU' : String(m))
+})
+
+const timingsText = computed(() => {
+  const t = result.value && result.value.lcpltTimings
+  if (!t || typeof t !== 'object') return ''
+  const h = Number(t.h2d_ms)
+  const k = Number(t.kernel_ms)
+  const d = Number(t.d2h_ms)
+  const tot = Number(t.total_ms)
+  if ([h, k, d, tot].some(x => !isFinite(x))) return ''
+  return `H2D=${h.toFixed(3)} Kernel=${k.toFixed(3)} D2H=${d.toFixed(3)} Total=${tot.toFixed(3)}`
+})
+
 async function tick() {
   if (!jobId.value) return
   try {
@@ -158,13 +203,19 @@ async function tick() {
         if (r && r.code === 200 && r.data) result.value = r.data
       }
     }
-  } catch { status.value = 'error' }
+  } catch {}
 }
 
 async function loadTasks() {
   try {
     const resp = await getRandomnessTasks()
-    if (resp && resp.code === 200) tasks.value = Array.isArray(resp.data) ? resp.data.map(parseTaskError) : []
+    if (resp && resp.code === 200) {
+      const arr = Array.isArray(resp.data) ? resp.data : []
+      tasks.value = arr.map(x => {
+        const base = parseTaskError(x)
+        return { ...base, name: (x.name || '未命名任务') }
+      })
+    }
   } catch {}
 }
 
@@ -179,39 +230,11 @@ async function refresh() {
 }
 
 const filteredTasks = computed(() => {
-  // 合并当前任务到列表，确保面板内始终显示
-  const base = Array.isArray(tasks.value) ? [...tasks.value] : []
-  if (jobId.value) {
-    const raw = status.value === 'running' ? 'running' : (status.value === 'done' ? ((result.value && result.value.summary && result.value.summary.pass) ? 'success' : 'fail') : 'running')
-    const display = statusText.value
-    const idx = base.findIndex(x => x.jobId === jobId.value)
-    const existingTs = idx !== -1 ? base[idx].timestamp : null
-    const item = {
-      jobId: jobId.value,
-      name: (result.value && result.value.name) || '当前任务',
-      status: display,
-      rawStatus: raw,
-      timestamp: existingTs || null,
-      sampleBits: result.value && result.value.sampleBits,
-      adapter: result.value && result.value.adapter,
-      primitive: result.value && result.value.primitive,
-      seedHex: result.value && result.value.seedHex,
-      nBits: result.value && result.value.nBits,
-      mSeq: result.value && result.value.mSeq,
-      error: idx !== -1 ? base[idx].error : undefined,
-      errorCode: idx !== -1 ? base[idx].errorCode : undefined,
-      errorStage: idx !== -1 ? base[idx].errorStage : undefined,
-      errorUserMessage: idx !== -1 ? base[idx].errorUserMessage : undefined,
-      errorTechMessage: idx !== -1 ? base[idx].errorTechMessage : undefined
-    }
-    if (idx === -1) base.unshift(item)
-    else base[idx] = { ...base[idx], ...item }
-  }
   const q = (inputJobId.value || '').trim()
-  let arr = base
+  let arr = Array.isArray(tasks.value) ? tasks.value : []
   if (errorFilter.value) arr = arr.filter(x => (x.errorCode || 'UNKNOWN') === errorFilter.value)
   if (!q) return arr
-  return arr.filter(x => (x.jobId || '').includes(q))
+  return arr.filter(x => (x.jobId || '').includes(q) || (x.name || '').includes(q))
 })
 
 // 仅显示后端任务列表与当前任务合并后的结果
@@ -318,42 +341,128 @@ async function viewResult(jid) {
   mergeCurrentTask()
   const t = tasks.value.find(x => x.jobId === jid)
   currentError.value = (t && t.error) || ''
+  if (!result.value && t) {
+    if (t.rawStatus === 'fail') status.value = 'error'
+    else if (t.rawStatus === 'success') status.value = 'done'
+  }
   showDialog.value = true
+  await nextTick()
+  if (chartVisible.value) renderChart()
+}
+
+async function removeTask(jid) {
+  try {
+    const ok = confirm('确认删除该任务记录？此操作不可恢复')
+    if (!ok) return
+    const resp = await deleteRandomnessTask(jid)
+    if (resp && resp.code === 200) {
+      tasks.value = tasks.value.filter(x => x.jobId !== jid)
+      if (jobId.value === jid) {
+        jobId.value = ''
+        result.value = null
+        status.value = ''
+        localStorage.removeItem('randomness-job-id')
+      }
+      alert('删除成功')
+    } else {
+      alert('删除失败')
+    }
+  } catch (e) {
+    alert('删除失败')
+  }
 }
 
 // 删除与回收站逻辑已移除
 
-function closeDialog() { showDialog.value = false }
+function closeDialog() { 
+  showDialog.value = false 
+  if (chartInst) { 
+    window.removeEventListener('resize', resizeChart)
+    chartInst.dispose(); chartInst = null 
+  }
+}
 
 onMounted(async () => { await Promise.all([tick(), loadTasks()]); mergeCurrentTask() })
 onUnmounted(() => {})
 
 function mergeCurrentTask() {
   if (!jobId.value) return
-  const raw = status.value === 'running' ? 'running' : (status.value === 'done' ? ((result.value && result.value.summary && result.value.summary.pass) ? 'success' : 'fail') : 'running')
-  const display = statusText.value
   const idx = tasks.value.findIndex(x => x.jobId === jobId.value)
-  const exists = idx !== -1
-  const existingTs = exists ? tasks.value[idx].timestamp : null
+  const existing = idx !== -1 ? tasks.value[idx] : null
+  const raw = (status.value === 'done')
+    ? ((result.value && result.value.summary && result.value.summary.pass) ? 'success' : 'fail')
+    : (status.value === 'running' ? 'running' : (existing && existing.rawStatus) || 'running')
+  const display = (status.value === 'done')
+    ? ((result.value && result.value.summary && result.value.summary.pass) ? '成功' : '失败')
+    : (existing && existing.status) || statusText.value
+  const name = (result.value && result.value.name) || (existing && existing.name) || '当前任务'
+  const timestamp = (existing && existing.timestamp) || jobStartedAt.value || null
   const item = {
     jobId: jobId.value,
-    name: (result.value && result.value.name) || '当前任务',
+    name,
     status: display,
     rawStatus: raw,
-    timestamp: existingTs || jobStartedAt.value || null,
+    timestamp,
     sampleBits: result.value && result.value.sampleBits,
     adapter: result.value && result.value.adapter,
     primitive: result.value && result.value.primitive,
     seedHex: result.value && result.value.seedHex,
     nBits: result.value && result.value.nBits,
-    mSeq: result.value && result.value.mSeq
+    mSeq: result.value && result.value.mSeq,
+    error: existing && existing.error,
+    errorCode: existing && existing.errorCode,
+    errorStage: existing && existing.errorStage,
+    errorUserMessage: existing && existing.errorUserMessage,
+    errorTechMessage: existing && existing.errorTechMessage
   }
-  if (!exists) {
+  if (idx === -1) {
     tasks.value = [item, ...tasks.value]
   } else {
     tasks.value = tasks.value.map(t => t.jobId === jobId.value ? { ...t, ...item } : t)
   }
 }
+
+function renderChart() {
+  if (!chartRef.value) return
+  const r = result.value
+  const tests = Array.isArray(r?.tests) ? r.tests : []
+  const names = tests.map(t => String(t.name || ''))
+  const pVals = tests.map(t => (typeof t.p === 'number' ? t.p : null))
+  const qVals = tests.map(t => (typeof t.q === 'number' ? t.q : null))
+  const alpha = (r?.summary && typeof r.summary.alpha === 'number') ? r.summary.alpha : 0.01
+  const palette = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#22c55e','#e11d48','#7c3aed','#0ea5e9','#14b8a6','#f97316','#65a30d','#a855f7','#dc2626','#059669','#d946ef','#f43f5e','#0891b2','#fcd34d']
+  const getColor = (idx, dim) => {
+    const base = palette[idx % palette.length]
+    if (dim === 'q') return base
+    return base
+  }
+  const h = Math.max(440, tests.length * 38)
+  try { chartRef.value.style.height = h + 'px' } catch {}
+  if (!chartInst) chartInst = echarts.init(chartRef.value)
+  const option = {
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['p值', 'q值'] },
+    grid: { left: 240, right: 40, top: 24, bottom: 24 },
+    xAxis: { type: 'value', min: 0, max: 1 },
+    yAxis: { type: 'category', data: names, axisLabel: { interval: 0 }, axisTick: { alignWithLabel: true } },
+    series: [
+      { name: 'p值', type: 'bar', data: pVals.map((v, i) => ({ value: v, itemStyle: { color: getColor(i, 'p'), opacity: 0.9 } })), barWidth: 14, barCategoryGap: '45%', barGap: '40%' },
+      { name: 'q值', type: 'bar', data: qVals.map((v, i) => ({ value: v, itemStyle: { color: getColor(i, 'q'), opacity: 0.6 } })), barWidth: 14, barCategoryGap: '45%', barGap: '40%' }
+    ],
+    graphic: [],
+    axisPointer: { type: 'shadow' }
+  }
+  option.series[0].markLine = { symbol: 'none', lineStyle: { color: '#ef4444', type: 'dashed' }, data: [{ xAxis: alpha, name: 'alpha' }] }
+  chartInst.setOption(option)
+  window.addEventListener('resize', resizeChart)
+}
+
+function resizeChart() { if (chartInst) chartInst.resize() }
+watch([showDialog, result], async ([sd, res]) => {
+  if (!sd) return
+  await nextTick()
+  if (chartVisible.value) renderChart()
+})
 </script>
 
 <style scoped>
@@ -425,6 +534,13 @@ function mergeCurrentTask() {
 .status-chip { display:inline-block; min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:12px; }
 .meta { display:grid; grid-template-columns: repeat(2, 1fr); gap:12px; }
 .meta div { display:flex; align-items:center; justify-content:space-between; background:#fafafa; border-radius:10px; padding:8px 12px; }
+.chart-panel { background:#f7f9fc; border-radius:10px; padding:10px 12px; }
+.chart { width:100%; height:360px; }
+.placeholder { display:flex; align-items:center; justify-content:center; height:100%; }
+.placeholder-card { width:min(640px, 96%); border:1px solid #ebeef5; border-radius:12px; padding:24px; background:#fff; text-align:center; }
+.ph-title { font-size:18px; font-weight:600; color:#303133; margin-bottom:6px; }
+.ph-desc { color:#606266; }
 @media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } }
 @media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } }
 </style>
+ 

@@ -25,8 +25,6 @@ router.beforeEach((to, from, next) => {
     if (to.path === '/login') {
       next({ path: '/' })
       NProgress.done()
-    } else if (isWhiteList(to.path)) {
-      next()
     } else {
       if (useUserStore().roles.length === 0) {
         isRelogin.show = true
