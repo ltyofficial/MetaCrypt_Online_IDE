@@ -28,7 +28,8 @@ import '@/blockly/blockly-python-custom.js'
 const emit = defineEmits(['update:code', 'update:xml'])
 const props = defineProps({
   initialXml: { type: String, default: '<xml xmlns="https://developers.google.com/blockly/xml"></xml>' },
-  codeLanguage: { type: String, default: 'mcl' }
+  codeLanguage: { type: String, default: 'mcl' },
+  algorithmType: { type: String, default: 'unknown' }
 })
 
 const blocklyDiv = ref(null)
@@ -165,8 +166,10 @@ function initWorkspace() {
 
 function generateCode(lang = 'mcl') {
   if (!workspace) return ''
+  const algoHint = String(props.algorithmType || 'unknown').toLowerCase()
   switch (lang) {
     case 'python':
+      pythonGenerator.algorithmTypeHint = algoHint
       return pythonGenerator.workspaceToCode(workspace)
     case 'javascript':
       return javascriptGenerator.workspaceToCode(workspace)

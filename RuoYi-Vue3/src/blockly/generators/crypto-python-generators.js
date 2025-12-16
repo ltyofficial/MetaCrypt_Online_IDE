@@ -561,11 +561,17 @@ pythonGenerator.forBlock['crypto_convert_to_int'] = function(block) {
   return code;
 };
 
-// 自动封装为 primitive_hash，无需用户编写函数
+// 自动封装为 primitive_hash，仅在哈希场景下启用
 const _origFinish = pythonGenerator.finish;
 pythonGenerator.finish = function(code) {
   const cleaned = (code || '').split('\n').filter(l => !/^\s*print\(/.test(l.trim())).join('\n');
+  const hintRaw = (pythonGenerator && pythonGenerator.algorithmTypeHint) || (typeof globalThis !== 'undefined' && globalThis.__blocklyAlgorithmType) || '';
+  const typeHint = String(hintRaw || 'unknown').toLowerCase();
+  const hasPrimitiveDef = /\bdef\s+primitive_[a-zA-Z0-9_]*\s*\(/.test(cleaned);
+  const skipWrap = hasPrimitiveDef || typeHint === 'block_cipher' || typeHint === 'stream_cipher' || typeHint === 'xof';
+  if (skipWrap) return _origFinish ? _origFinish.call(this, cleaned) : cleaned;
   if (/\bdef\s+primitive_hash\s*\(/.test(cleaned)) return _origFinish ? _origFinish.call(this, cleaned) : cleaned;
+
   const body = pythonGenerator.prefixLines(cleaned, '    ');
   const retCalc = [
     '    try:',

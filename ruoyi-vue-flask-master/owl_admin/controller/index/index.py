@@ -9,4 +9,4 @@ def index():
     '''
         首页提示语
     '''
-    return "欢迎使用后台管理系统"
+    return "欢迎使用MetaCrypt"

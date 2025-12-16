@@ -160,84 +160,46 @@ const statusText = computed(() => {
   if (status.value === 'error') return '失败'
   return '未完成'
 })
+
 const statusClass = computed(() => {
-  return {
-    running: status.value === 'running',
-    done: status.value === 'done',
-    error: status.value === 'error'
-  }
+  if (statusText.value === '成功') return 'done'
+  if (statusText.value === '失败') return 'error'
+  return 'running'
 })
 
 const passRateText = computed(() => {
-  if (!result.value || !result.value.summary) return '-'
-  const v = result.value.summary.passRate
-  if (v === null || v === undefined || isNaN(v)) return '-'
-  return (Number(v) * 100).toFixed(2) + '%'
+  const sr = result.value && result.value.summary
+  if (!sr) return '-'
+  const val = sr.passRate ?? sr.pass_rate ?? sr.pass_ratio
+  if (typeof val === 'number') return (val * 100).toFixed(2) + '%'
+  return '-'
 })
 
 const methodText = computed(() => {
-  const m = result.value && result.value.method
-  if (!m) return '-'
-  return m === 'lcplt-gpu' ? 'GPU' : (m === 'lcplt-cpu' ? 'CPU' : String(m))
+  const sr = result.value && result.value.summary
+  return (sr && (sr.method || sr.computeMethod)) || '-'
 })
 
 const timingsText = computed(() => {
-  const t = result.value && result.value.lcpltTimings
-  if (!t || typeof t !== 'object') return ''
-  const h = Number(t.h2d_ms)
-  const k = Number(t.kernel_ms)
-  const d = Number(t.d2h_ms)
-  const tot = Number(t.total_ms)
-  if ([h, k, d, tot].some(x => !isFinite(x))) return ''
-  return `H2D=${h.toFixed(3)} Kernel=${k.toFixed(3)} D2H=${d.toFixed(3)} Total=${tot.toFixed(3)}`
+  const sr = result.value && result.value.summary
+  if (!sr || !sr.timings) return ''
+  const t = sr.timings
+  const lc = typeof t.lc === 'number' ? t.lc : t.lc_ms
+  const plt = typeof t.plt === 'number' ? t.plt : t.plt_ms
+  const parts = []
+  if (lc !== undefined && lc !== null) parts.push(`LC ${lc}`)
+  if (plt !== undefined && plt !== null) parts.push(`PLT ${plt}`)
+  return parts.join(' / ')
 })
-
-async function tick() {
-  if (!jobId.value) return
-  try {
-    const s = await getRandomnessStatus(jobId.value)
-    if (s && s.code === 200 && s.data) {
-      status.value = s.data.status
-      if (status.value === 'done') {
-        const r = await getRandomnessResult(jobId.value)
-        if (r && r.code === 200 && r.data) result.value = r.data
-      }
-    }
-  } catch {}
-}
-
-async function loadTasks() {
-  try {
-    const resp = await getRandomnessTasks()
-    if (resp && resp.code === 200) {
-      const arr = Array.isArray(resp.data) ? resp.data : []
-      tasks.value = arr.map(x => {
-        const base = parseTaskError(x)
-        return { ...base, name: (x.name || '未命名任务') }
-      })
-    }
-  } catch {}
-}
-
-async function refresh() {
-  if (inputJobId.value && inputJobId.value !== jobId.value) {
-    jobId.value = inputJobId.value
-    localStorage.setItem('randomness-job-id', jobId.value)
-    result.value = null
-  }
-  await Promise.all([tick(), loadTasks()])
-  mergeCurrentTask()
-}
 
 const filteredTasks = computed(() => {
-  const q = (inputJobId.value || '').trim()
-  let arr = Array.isArray(tasks.value) ? tasks.value : []
-  if (errorFilter.value) arr = arr.filter(x => (x.errorCode || 'UNKNOWN') === errorFilter.value)
-  if (!q) return arr
-  return arr.filter(x => (x.jobId || '').includes(q) || (x.name || '').includes(q))
+  if (!inputJobId.value) return tasks.value
+  const q = inputJobId.value.toLowerCase()
+  return tasks.value.filter(t =>
+    (t.name && t.name.toLowerCase().includes(q)) ||
+    (t.jobId && String(t.jobId).toLowerCase().includes(q))
+  )
 })
-
-// 仅显示后端任务列表与当前任务合并后的结果
 
 function statusCellClass(raw) {
   return { running: raw === 'running', done: raw === 'success', error: raw === 'fail' }
@@ -350,6 +312,79 @@ async function viewResult(jid) {
   if (chartVisible.value) renderChart()
 }
 
+async function refresh() {
+  await loadTasks()
+  await tick()
+  mergeCurrentTask()
+}
+
+async function loadTasks() {
+  try {
+    const resp = await getRandomnessTasks()
+    if (resp && resp.code === 200 && Array.isArray(resp.data)) {
+      const list = resp.data.map(it => {
+        const raw = it.rawStatus || it.status || ''
+        const display = raw === 'success'
+          ? '成功'
+          : raw === 'fail'
+            ? '失败'
+            : raw === 'running'
+              ? '未完成'
+              : (it.statusText || it.statusDesc || it.status || '未完成')
+        return {
+          ...parseTaskError(it),
+          status: display,
+          rawStatus: raw || '',
+          timestamp: it.timestamp || it.createTime || it.startTime || null,
+          name: it.name || it.title || '任务'
+        }
+      })
+      tasks.value = list
+      // 如果当前 jobId 不在列表中，清理本地选择，避免无效轮询
+      const exists = jobId.value && list.some(x => x.jobId === jobId.value)
+      if (!exists) {
+        jobId.value = ''
+        status.value = ''
+        result.value = null
+        localStorage.removeItem('randomness-job-id')
+      }
+    }
+  } catch (e) {
+    console.error('loadTasks error', e)
+  }
+}
+
+async function tick() {
+  if (!jobId.value) return
+  if (status.value === 'done' || status.value === 'error') return
+  const found = tasks.value.find(x => x.jobId === jobId.value)
+  if (!found) {
+    status.value = ''
+    result.value = null
+    return
+  }
+  try {
+    const statusResp = await getRandomnessStatus(jobId.value)
+    let stat = (statusResp && statusResp.data && statusResp.data.status) || ''
+    if (!stat) stat = found.rawStatus || ''
+    if (!stat) { status.value = ''; return }
+    if (stat === 'success') status.value = 'done'
+    else if (stat === 'fail' || stat === 'error') status.value = 'error'
+    else status.value = stat || 'running'
+
+    if (status.value === 'done' || status.value === 'error') {
+      const res = await getRandomnessResult(jobId.value)
+      if (res && res.code === 200 && res.data) {
+        result.value = res.data || res.result || null
+      }
+    }
+  } catch (e) {
+    console.error('tick error', e)
+  } finally {
+    mergeCurrentTask()
+  }
+}
+
 async function removeTask(jid) {
   try {
     const ok = confirm('确认删除该任务记录？此操作不可恢复')
@@ -382,8 +417,18 @@ function closeDialog() {
   }
 }
 
-onMounted(async () => { await Promise.all([tick(), loadTasks()]); mergeCurrentTask() })
-onUnmounted(() => {})
+onMounted(async () => {
+  await Promise.all([tick(), loadTasks()])
+  mergeCurrentTask()
+  timer = setInterval(() => { tick() }, 5000)
+})
+onUnmounted(() => {
+  if (timer) { clearInterval(timer); timer = null }
+  if (chartInst) {
+    window.removeEventListener('resize', resizeChart)
+    chartInst.dispose(); chartInst = null
+  }
+})
 
 function mergeCurrentTask() {
   if (!jobId.value) return
@@ -466,80 +511,80 @@ watch([showDialog, result], async ([sd, res]) => {
 </script>
 
 <style scoped>
-.page { padding: 16px 24px; }
+.page { padding: 16px 24px; background: var(--el-bg-color-page); color: var(--el-text-color-primary); }
 .tasks { display:grid; grid-template-columns: 280px 1fr; gap:16px; height:100%; }
-.left { display:flex; flex-direction:column; gap:12px; padding:8px; border:1px solid #ebeef5; border-radius:12px; }
-.nav { height:40px; border-radius:8px; background:#1e2a4a; border:none; color:#fff; cursor:pointer; }
-.nav.active { background:#3752a6; }
+.left { display:flex; flex-direction:column; gap:12px; padding:8px; border:1px solid var(--el-border-color); border-radius:12px; background: var(--el-bg-color); }
+.nav { height:40px; border-radius:8px; background: var(--el-color-primary); border:none; color: var(--el-color-white); cursor:pointer; transition: opacity .12s ease; }
+.nav.active { background: var(--el-color-primary-dark-2); }
 .right { display:flex; flex-direction:column; gap:12px; }
 .toolbar { display:flex; align-items:center; justify-content:space-between; }
-.search { height:36px; width:320px; border-radius:8px; border:1px solid #dcdfe6; background:#fff; color:#303133; padding:0 12px; }
+.search { height:36px; width:320px; border-radius:8px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); color: var(--el-text-color-primary); padding:0 12px; }
 .btns { display:flex; gap:8px; }
-.btn { height:36px; border-radius:8px; background:#1e2a4a; border:none; color:#fff; cursor:pointer; }
-.filter { height:36px; border-radius:8px; border:1px solid #dcdfe6; background:#fff; color:#303133; padding:0 8px; }
-.btn.danger { background:#b91c1c; }
-.panel { border:1px solid #ebeef5; border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:12px; }
+.btn { height:36px; border-radius:8px; background: var(--el-color-primary); border:none; color: var(--el-color-white); cursor:pointer; padding:0 12px; transition: opacity .12s ease, transform .12s ease; }
+.btn:hover { opacity:0.92; transform: translateY(-1px); }
+.filter { height:36px; border-radius:8px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); color: var(--el-text-color-primary); padding:0 8px; }
+.btn.danger { background: var(--el-color-danger); }
+.panel { border:1px solid var(--el-border-color); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:12px; background: var(--el-bg-color); box-shadow: 0 8px 22px rgba(0,0,0,0.04); }
 .panel-header { display:flex; justify-content:space-between; align-items:center; }
-.panel-header .title { font-weight:600; color:#303133; }
+.panel-header .title { font-weight:600; color: var(--el-text-color-primary); }
 .panel-header .status { padding:4px 10px; border-radius:999px; font-size:12px; }
-.panel-header .status.running { background:#1e2a4a; color:#fff; }
-.panel-header .status.done { background:#14532d; color:#86efac; }
-.panel-header .status.error { background:#4c0519; color:#fecdd3; }
-.table { border:1px solid #ebeef5; border-radius:12px; overflow:hidden; }
-.thead { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; background:#f5f7fa; padding:10px; }
+.panel-header .status.running { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+.panel-header .status.done { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.panel-header .status.error { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
+.table { border:1px solid var(--el-border-color); border-radius:12px; overflow:hidden; background: var(--el-fill-color-blank); }
+.thead { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; background: var(--el-fill-color-light); padding:10px; color: var(--el-text-color-primary); }
 .thead span { text-align:center; }
 .tbody { display:flex; flex-direction:column; }
-.trow { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; padding:10px; border-top:1px solid #ebeef5; align-items:center; }
+.trow { display:grid; grid-template-columns: 1.2fr 1.2fr .8fr 1fr .8fr; padding:10px; border-top:1px solid var(--el-border-color-lighter); align-items:center; color: var(--el-text-color-primary); }
+.trow:hover { background: var(--el-fill-color-lighter); }
 .cell.status { display:flex; justify-content:center; }
-.cell.status { display:flex; justify-content:center; }
-.cell { color:#303133; text-align:center; }
-.cell.status { display:flex; justify-content:center; }
-.nodata { padding:20px; text-align:center; color:#909399; }
-.tbody .btn { height:28px; border-radius:6px; background:#1e2a4a; border:none; color:#fff; cursor:pointer; padding:0 10px; }
-.tbody .btn.danger { background:#b91c1c; }
+.cell { text-align:center; }
+.nodata { padding:20px; text-align:center; color: var(--el-text-color-secondary); }
+.tbody .btn { height:28px; border-radius:6px; background: var(--el-color-primary); border:none; color: var(--el-color-white); cursor:pointer; padding:0 10px; }
+.tbody .btn.danger { background: var(--el-color-danger); }
 .status-chip { display:inline-block; min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:12px; }
 .error-chip { display:inline-block; max-width:100%; padding:2px 8px; border-radius:999px; font-size:12px; color:#fff; }
-.chip-orange { background:#f59e0b; }
-.chip-yellow { background:#eab308; color:#333; }
-.chip-purple { background:#7c3aed; }
-.chip-red { background:#dc2626; }
-.insuff-panel { background:#f7f9fc; border-radius:10px; padding:10px 12px; margin-top:12px; }
+.chip-orange { background: var(--el-color-warning); }
+.chip-yellow { background: var(--el-color-warning-light-7); color: #333; }
+.chip-purple { background: #7c3aed; }
+.chip-red { background: var(--el-color-danger); }
+.insuff-panel { background: var(--el-fill-color-light); border-radius:10px; padding:10px 12px; margin-top:12px; }
 .fail-list { display:flex; flex-direction:column; gap:6px; }
-.fail-row { display:flex; justify-content:space-between; align-items:center; background:#fafafa; border-radius:8px; padding:6px 10px; }
+.fail-row { display:flex; justify-content:space-between; align-items:center; background: var(--el-fill-color-blank); border-radius:8px; padding:6px 10px; border:1px solid var(--el-border-color-lighter); }
 .fail-row .tname { max-width:60%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fail-row .pval { font-family: ui-monospace, monospace; }
-.fail-empty { color:#909399; text-align:center; }
+.fail-empty { color: var(--el-text-color-secondary); text-align:center; }
 
 .error-panel { display:flex; flex-direction:column; gap:12px; margin-top:12px; }
-.error-section { background:#f7f9fc; border-radius:10px; padding:10px 12px; }
-.section-title { font-weight:600; color:#303133; margin-bottom:6px; }
-.error-paragraph { margin:0; line-height:1.6; color:#303133; word-break: break-word; white-space: pre-wrap; }
-.error-stack { max-height:240px; overflow:auto; border:1px solid #ebeef5; border-radius:8px; background:#fff; }
+.error-section { background: var(--el-fill-color-light); border-radius:10px; padding:10px 12px; border:1px solid var(--el-border-color-lighter); }
+.section-title { font-weight:600; color: var(--el-text-color-primary); margin-bottom:6px; }
+.error-paragraph { margin:0; line-height:1.6; color: var(--el-text-color-primary); word-break: break-word; white-space: pre-wrap; }
+.error-stack { max-height:240px; overflow:auto; border:1px solid var(--el-border-color); border-radius:8px; background: var(--el-fill-color-blank); }
 .error-stack pre { margin:0; padding:10px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size:12px; white-space: pre-wrap; word-break: break-word; }
 .error-actions { display:flex; gap:8px; margin-top:8px; }
 .error-meta { display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; }
-.error-meta div { display:flex; align-items:center; justify-content:space-between; background:#fafafa; border-radius:8px; padding:6px 10px; }
+.error-meta div { display:flex; align-items:center; justify-content:space-between; background: var(--el-fill-color-blank); border-radius:8px; padding:6px 10px; border:1px solid var(--el-border-color-lighter); }
 @media (max-width: 768px) { .error-stack { max-height:180px; } .error-meta { grid-template-columns: 1fr; } }
-.running { background:#1e2a4a; color:#fff; }
-.done { background:#14532d; color:#86efac; }
-.error { background:#4c0519; color:#fecdd3; }
+.running { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+.done { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.error { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
 .dialog-mask { position:fixed; inset:0; background:rgba(0,0,0,0.35); display:flex; align-items:center; justify-content:center; z-index:2000; }
-.dialog { width:min(720px, 96vw); max-width:96vw; max-height:80vh; overflow:auto; background:#fff; border-radius:12px; border:1px solid #ebeef5; display:flex; flex-direction:column; }
-.dialog-header { padding:12px 16px; border-bottom:1px solid #ebeef5; display:flex; align-items:center; justify-content:space-between; }
+.dialog { width:min(720px, 96vw); max-width:96vw; max-height:80vh; overflow:auto; background: var(--el-bg-color); border-radius:12px; border:1px solid var(--el-border-color); display:flex; flex-direction:column; box-shadow: 0 12px 36px rgba(0,0,0,0.12); }
+.dialog-header { padding:12px 16px; border-bottom:1px solid var(--el-border-color-lighter); display:flex; align-items:center; justify-content:space-between; }
 .dialog-body { padding:16px; display:flex; flex-direction:column; gap:16px; }
 .summary-row { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; }
-.summary-row .sum { display:flex; align-items:center; justify-content:space-between; background:#f7f9fc; border-radius:10px; padding:8px 12px; }
-.summary-row .pass { color:#14532d; }
-.summary-row .fail { color:#4c0519; }
+.summary-row .sum { display:flex; align-items:center; justify-content:space-between; background: var(--el-fill-color-light); border-radius:10px; padding:8px 12px; border:1px solid var(--el-border-color-lighter); }
+.summary-row .pass { color: var(--el-color-success); }
+.summary-row .fail { color: var(--el-color-danger); }
 .status-chip { display:inline-block; min-width:64px; text-align:center; padding:4px 10px; border-radius:999px; font-size:12px; }
 .meta { display:grid; grid-template-columns: repeat(2, 1fr); gap:12px; }
-.meta div { display:flex; align-items:center; justify-content:space-between; background:#fafafa; border-radius:10px; padding:8px 12px; }
-.chart-panel { background:#f7f9fc; border-radius:10px; padding:10px 12px; }
+.meta div { display:flex; align-items:center; justify-content:space-between; background: var(--el-fill-color-blank); border-radius:10px; padding:8px 12px; border:1px solid var(--el-border-color-lighter); }
+.chart-panel { background: var(--el-fill-color-light); border-radius:10px; padding:10px 12px; border:1px solid var(--el-border-color-lighter); }
 .chart { width:100%; height:360px; }
 .placeholder { display:flex; align-items:center; justify-content:center; height:100%; }
-.placeholder-card { width:min(640px, 96%); border:1px solid #ebeef5; border-radius:12px; padding:24px; background:#fff; text-align:center; }
-.ph-title { font-size:18px; font-weight:600; color:#303133; margin-bottom:6px; }
-.ph-desc { color:#606266; }
+.placeholder-card { width:min(640px, 96%); border:1px solid var(--el-border-color); border-radius:12px; padding:24px; background: var(--el-bg-color); text-align:center; box-shadow: 0 10px 26px rgba(0,0,0,0.06); }
+.ph-title { font-size:18px; font-weight:600; color: var(--el-text-color-primary); margin-bottom:6px; }
+.ph-desc { color: var(--el-text-color-secondary); }
 @media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } }
 @media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } }
 </style>
