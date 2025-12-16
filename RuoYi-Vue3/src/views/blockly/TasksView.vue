@@ -44,7 +44,7 @@
               <div class="sum"><span>状态</span><span class="status-chip" :class="statusClass">{{ statusText }}</span></div>
               <div class="sum"><span>总体通过</span><b :class="result?.summary?.pass ? 'pass' : 'fail'">{{ result?.summary?.pass ? '是' : '否' }}</b></div>
               <div class="sum"><span>通过率</span><b>{{ passRateText }}</b></div>
-              <div class="sum"><span>样本数</span><b>{{ result?.summary?.samples ?? '-' }}</b></div>
+              <div class="sum"><span>样本数</span><b>{{ samplesText }}</b></div>
             </div>
             <div class="meta">
               <div><span>适配器</span><b>{{ result?.adapter ?? '-' }}</b></div>
@@ -176,14 +176,32 @@ const passRateText = computed(() => {
 })
 
 const methodText = computed(() => {
-  const sr = result.value && result.value.summary
-  return (sr && (sr.method || sr.computeMethod)) || '-'
+  const r = result.value
+  const sr = r && r.summary
+  return (sr && (sr.method || sr.computeMethod)) || r?.method || r?.computeMethod || '-'
+})
+
+const samplesText = computed(() => {
+  const r = result.value
+  const sr = r && r.summary
+  const v = sr?.samples ?? sr?.sampleCount ?? sr?.count ?? r?.samples ?? r?.sampleCount ?? r?.count
+  return v !== undefined && v !== null ? v : '-'
 })
 
 const timingsText = computed(() => {
-  const sr = result.value && result.value.summary
-  if (!sr || !sr.timings) return ''
-  const t = sr.timings
+  const r = result.value
+  const sr = r && r.summary
+  const t = sr?.timings || r?.timings || sr?.lcpltTimings || r?.lcpltTimings
+  if (!t) return ''
+  // GPU LCPLT timings
+  if (t.total_ms !== undefined || t.kernel_ms !== undefined || t.h2d_ms !== undefined || t.d2h_ms !== undefined) {
+    const parts = []
+    if (t.total_ms !== undefined) parts.push(`total ${t.total_ms}`)
+    if (t.h2d_ms !== undefined) parts.push(`h2d ${t.h2d_ms}`)
+    if (t.kernel_ms !== undefined) parts.push(`kernel ${t.kernel_ms}`)
+    if (t.d2h_ms !== undefined) parts.push(`d2h ${t.d2h_ms}`)
+    return parts.join(' / ')
+  }
   const lc = typeof t.lc === 'number' ? t.lc : t.lc_ms
   const plt = typeof t.plt === 'number' ? t.plt : t.plt_ms
   const parts = []
@@ -356,7 +374,6 @@ async function loadTasks() {
 
 async function tick() {
   if (!jobId.value) return
-  if (status.value === 'done' || status.value === 'error') return
   const found = tasks.value.find(x => x.jobId === jobId.value)
   if (!found) {
     status.value = ''
@@ -372,7 +389,7 @@ async function tick() {
     else if (stat === 'fail' || stat === 'error') status.value = 'error'
     else status.value = stat || 'running'
 
-    if (status.value === 'done' || status.value === 'error') {
+    if (!result.value && (status.value === 'done' || status.value === 'error')) {
       const res = await getRandomnessResult(jobId.value)
       if (res && res.code === 200 && res.data) {
         result.value = res.data || res.result || null

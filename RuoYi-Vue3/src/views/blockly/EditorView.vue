@@ -96,7 +96,8 @@ function closeMenus() { openMenu.value = '' }
 
 function onGenerate() {
   if (!editorRef.value) return
-  text.value = editorRef.value.generateCode(lang.value)
+  const raw = editorRef.value.generateCode(lang.value)
+  text.value = (lang.value === 'python') ? injectPrimitives(raw, algoType.value) : raw
 }
 function onClear() {
   if (!editorRef.value) return

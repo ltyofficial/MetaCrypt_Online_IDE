@@ -121,8 +121,8 @@ Vite 代理会把 `/api` 前缀代理到 `http://localhost:9001`。如需管理�
 ## 运行随机性检测流程
 
 1. 用户在 Blockly 前端创建/保存项目（代码存入 `sys_user_project`）。
-2. 调用 `POST /blockly/randomness/run`（或 `.../start`）触发测试。后端会：
-   - 拉取项目代码并运行 `generate_random_bytes(n)` 或适配器（hash/ctr/stream）。
+2. 调用 `POST /blockly/randomness/start` 触发测试。后端会：
+      - 拉取项目代码并通过适配器（hash/ctr/stream）生成样本。
    - 将生成的 `.bin` 文件写入临时目录。
    - 运行 `tools/rddetector -i <tmpdir> -o report.csv -n <threads>`，LC-PLT 自动由 CUDA 内核计算。
    - 解析 CSV (`_parse_csv_report`)，写回 `sys_randomness_task`。

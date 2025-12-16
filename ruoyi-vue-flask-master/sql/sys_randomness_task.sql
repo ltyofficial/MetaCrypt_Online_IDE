@@ -15,7 +15,7 @@ CREATE TABLE `sys_randomness_task` (
   `started_at` datetime NULL COMMENT '开始时间',
   `finished_at` datetime NULL COMMENT '完成时间',
   `sample_bits` int NULL COMMENT '样本位数',
-  `adapter` varchar(32) NULL COMMENT '适配器(hash_drbg/ctr_drbg/stream)',
+    `adapter` varchar(32) NULL COMMENT '适配器(raw)',
   `primitive` varchar(64) NULL COMMENT '原语函数名',
   `seed_hex` varchar(128) NULL COMMENT '十六进制种子',
   `n_bits` int NULL COMMENT '每序列位数',

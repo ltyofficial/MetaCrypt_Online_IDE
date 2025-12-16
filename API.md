@@ -65,8 +65,7 @@
 
 | 方法 | 路径 | 权限 | 描述 |
 | --- | --- | --- | --- |
-| `POST` | `/blockly/randomness/run` | `blockly:randomness:run` | 同步执行：任务完成后直接返回结果，适合小样本 |
-| `POST` | `/blockly/randomness/start` | `blockly:randomness:run` | 异步执行：返回 `job_id`，需配合 `status`/`result` 查询 |
+| `POST` | `/blockly/randomness/start` | `blockly:randomness:run` | 启动随机性测试任务（直接调用原语生成样本），返回 `job_id`，需配合 `status`/`result` 查询 |
 | `GET` | `/blockly/randomness/status/<jobId>` | `blockly:randomness:run` | 查询作业状态 |
 | `GET` | `/blockly/randomness/result/<jobId>` | `blockly:randomness:run` | 获取作业最终结果（含 15 项测试） |
 | `GET` | `/blockly/randomness/tasks` | `blockly:randomness:run` | 获取当前用户最近任务（分页） |
@@ -122,45 +121,7 @@ Authorization: Bearer <token>
 }
 ```
 
-### 3.2 异步任务 + 轮询
-
-```http
-POST /api/blockly/randomness/start
-{ ...与 run 相同的 body... }
-```
-
-响应：`{ code: 200, data: { job_id, status } }`
-
-轮询：
-
-- `GET /blockly/randomness/status/<jobId>`
-
-  ```json
-  {
-    "code": 200,
-    "data": {
-      "job_id": "a3e9...",
-      "status": "running",
-      "progress": 0.46,
-      "updated_at": "2024-07-15T12:01:22Z"
-    }
-  }
-  ```
-
-- `GET /blockly/randomness/result/<jobId>`：成功后返回与同步接口相同的报告；若尚未完成返回 409。
-
-### 3.3 建议接口
-
-`GET /blockly/randomness/suggest/<projectId>` 根据项目 `metadata.language` 与历史任务，为用户推算：
-
-```json
-{
-  "recommended_bytes": 2000000,
-  "estimated_duration_sec": 95,
-  "gpu_required": true,
-  "test_set": ["monobit", "block_frequency", "linear_complexity"],
-  "reason": "语言:python, 目标:SM3, 近三次测试全部通过"
-}
+### 3.1 新建任务（异步，推荐）
 ```
 
 ### 3.4 任务列表

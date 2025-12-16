@@ -2,12 +2,8 @@
 
 ## 接口列表
 
-- `POST /blockly/randomness/run`
-  - 入参：`{ project_id: string, sample_bits?: number }`
-  - 出参：`{ code: 200, msg: string, data: { jobId: string } }`
-
 - `POST /blockly/randomness/start`
-  - 入参：`{ project_id: string, adapter?: string, primitive: string, seed_hex?: string, n_bits?: number, m_seq?: number }`
+  - 入参：`{ project_id: string, primitive: string, seed_hex?: string, n_bits?: number, m_seq?: number }`
   - 出参：`{ code: 200, msg: string, data: { jobId: string } }`
 
 - `GET /blockly/randomness/status/{jobId}`
@@ -30,7 +26,7 @@
       },
       "jobId": "...",
       "projectId": "...",
-      "adapter": "hash_drbg|ctr_drbg|stream",
+      "adapter": "raw",
       "primitive": "函数名",
       "seedHex": "十六进制或 null",
       "nBits": 1000000,
@@ -62,7 +58,7 @@
 - `PARSE_PY_CODE`：项目 Python 代码解析失败
 - `PRIMITIVE_NOT_FOUND`：未找到原语函数
 - `SEED_PARSE_ERROR`：种子格式不正确（十六进制解析失败）
-- `DRBG_GENERATE_ERROR`：样本生成失败（适配器执行异常）
+- `GENERATE_ERROR`：样本生成失败（原语执行异常）
 - `RDD_NOT_FOUND`：随机性检测工具缺失（rddetector 不存在/编译失败）
 - `RDD_RUN_ERROR`：随机性检测工具运行失败
 - `CSV_PARSE_ERROR`：报告解析失败
@@ -76,8 +72,7 @@
 
 ## 输入约定
 
-- 项目代码需提供 `generate_random_bytes(n: int) -> bytes`
-- 适配器运行需提供 `primitive` 指向项目中的生成函数；`seed_hex` 为可选固定种子
+- 直接调用原语生成字节：`primitive` 指向项目生成函数；`seed_hex` 为可选固定种子
 
 ## 兼容与回退
 

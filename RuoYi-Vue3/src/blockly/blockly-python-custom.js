@@ -73,16 +73,73 @@ document.addEventListener('DOMContentLoaded', async () => {
 // 导出Python生成器和配置函数，使其在应用中可访问
 export { configureTextPrintBlock };
 export function injectPrimitives(pyCode, algorithmType) {
-  const t = String(algorithmType || '').toLowerCase()
-  let extra = ''
-  const fHash = 'def primitive_hash(data: bytes) -> bytes:\n    import hashlib\n    output = hashlib.sha256(data).digest()\n    return output\n'
-  const fEnc = 'def primitive_encrypt_block(key: bytes, data: bytes) -> bytes:\n    import hashlib\n    output = hashlib.sha256(key + data).digest()[:16]\n    return output\n'
-  const fStream = 'def primitive_keystream(n_bytes: int, data: bytes) -> bytes:\n    import hashlib\n    output = bytearray()\n    ctr = 0\n    while len(output) < int(n_bytes):\n        msg = data + ctr.to_bytes(8, "big")\n        output.extend(hashlib.sha256(msg).digest())\n        ctr += 1\n    return bytes(output[:int(n_bytes)])\n'
-  const fXof = 'def primitive_xof(n_bytes: int, data: bytes) -> bytes:\n    import hashlib\n    output = bytearray()\n    ctr = 0\n    while len(output) < int(n_bytes):\n        msg = data + ctr.to_bytes(8, "big")\n        output.extend(hashlib.sha256(msg).digest())\n        ctr += 1\n    return bytes(output[:int(n_bytes)])\n'
-  if (t === 'hash') extra = fHash
-  else if (t === 'block_cipher') extra = fEnc
-  else if (t === 'stream_cipher') extra = fStream
-  else if (t === 'xof') extra = fXof
-  else extra = fHash
-  return (pyCode || '') + '\n\n' + extra
+  const code = String(pyCode || '')
+  if (!code.trim()) return code
+
+  // 已有 primitive 时不再注入
+  if (/(^|\n)\s*def\s+primitive\s*\(/.test(code)) return code
+
+  const lines = code.split('\n')
+  const head = []
+  const body = []
+
+  // 收集出现过的 global 名称，便于 algo 声明同名全局
+  const globalNames = new Set(['data'])
+
+  // 将完整的 def 块（含函数体）收集到 head，其余顶层语句收集到 body
+  let inDef = false
+  let defIndent = 0
+
+  for (const line of lines) {
+    const t = line.trim()
+    const indent = line.match(/^\s*/)[0].length
+
+    const g = line.match(/^\s*global\s+([A-Za-z0-9_,\s]+)/)
+    if (g) {
+      g[1].split(',').map((s) => s.trim()).filter(Boolean).forEach((name) => globalNames.add(name))
+    }
+
+    if (inDef) {
+      if (t === '') {
+        head.push(line)
+        continue
+      }
+      if (indent > defIndent) {
+        head.push(line)
+        continue
+      }
+      // dedent，结束 def 块，重新判别本行
+      inDef = false
+      defIndent = 0
+    }
+
+    if (/^def\s+/.test(t) || /^@/.test(t)) {
+      inDef = /^def\s+/.test(t)
+      defIndent = indent
+      head.push(line)
+    } else {
+      body.push(line)
+    }
+  }
+
+  if (body.length === 0) return code
+
+  // 过滤会覆盖 seed 的 data = None 以及常见冗余的 None 重置
+  const noneVars = ['data','padded','n','B','W','W_prime','CVs','blk_idx','sched_idx','x']
+  const filteredBody = body.filter((l) => {
+    const trimmed = l.trimEnd()
+    return !new RegExp(`^\\s*(?:${noneVars.join('|')})\\s*=\\s*None\\s*$`).test(trimmed)
+  })
+  const bodyIndented = filteredBody.map((l) => '    ' + l).join('\n')
+
+  const algoName = 'algo'
+  const globalLine = Array.from(globalNames).join(', ')
+  const algo = `\ndef ${algoName}(seed: bytes) -> bytes:\n    global ${globalLine}\n    data = seed\n${bodyIndented}\n    _ret = None\n    try:\n        if 'CVs' in globals() and 'n' in globals():\n            _v = CVs[n] if isinstance(n, int) and n < len(CVs) else CVs[-1]\n            if isinstance(_v, str):\n                _ret = bytes.fromhex(_v)\n            elif isinstance(_v, (bytes, bytearray)):\n                _ret = bytes(_v)\n    except Exception:\n        _ret = None\n    if _ret is None:\n        try:\n            if isinstance(data, (bytes, bytearray)):\n                _ret = bytes(data)\n        except Exception:\n            _ret = None\n    return _ret or b""\n`
+
+  const prim = `\n
+def primitive(n_bytes: int, seed: bytes = b"") -> bytes:\n    out = bytearray()\n    ctr = 0\n    s = bytes(seed or b"")\n    while len(out) < int(n_bytes):\n        out.extend(${algoName}(s + ctr.to_bytes(8, "big")))\n        ctr += 1\n    return bytes(out[:int(n_bytes)])\n`
+
+  const headJoined = head.join('\n')
+  const sep = headJoined && headJoined.slice(-1) !== '\n' ? '\n' : ''
+  return headJoined + sep + algo + prim
 }

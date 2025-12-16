@@ -44,18 +44,12 @@
         <div class="modal-body">
           <div class="hint">算法类型：{{ algorithmType }}</div>
           <div class="form-row">
-            <label class="label">适配器</label>
-            <select class="select" v-model="form.adapter">
-              <option v-for="opt in adapterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-            </select>
+            <label class="label">原语函数</label>
+            <div class="hint">固定使用 primitive（根据算法类型自行实现签名）</div>
           </div>
           <div class="form-row">
-            <label class="label">原语函数名</label>
-            <input class="input" v-model="form.primitive" placeholder="如 sha256_bytes / encrypt_block / keystream">
-          </div>
-          <div class="form-row">
-            <label class="label">种子（十六进制，可留空自动）</label>
-            <input class="input" v-model="form.seedHex" placeholder="例如：a1b2c3...">
+            <label class="label">种子（十六进制，偶数位，可留空自动）</label>
+            <input class="input" v-model="form.seedHex" placeholder="例如：a1b2c3d4（必须偶数位）">
           </div>
           <div class="form-row">
             <label class="label">样本位数 nBits</label>
@@ -66,7 +60,7 @@
             <input class="input" type="number" v-model.number="form.mSeq" min="1">
           </div>
           <div class="error" v-if="modalError">{{ modalError }}</div>
-          <div class="hint" v-if="modalLoading">正在获取适配器建议...</div>
+          <div class="hint" v-if="modalLoading">正在加载项目信息...</div>
         </div>
         <div class="modal-footer">
           <button class="btn" @click="closeModal">取消</button>
@@ -82,7 +76,7 @@
 import { ref, onMounted } from 'vue'
 import { getToken } from '@/utils/auth'
 import { listProjects, renameProject, deleteProject, getProject } from '@/api/blockly/project'
-import { startRandomnessAdapter, suggestAdapter } from '@/api/blockly/randomness'
+import { startRandomnessAdapter } from '@/api/blockly/randomness'
 import router from '@/router'
 
 const isLoggedIn = ref(!!getToken())
@@ -96,13 +90,7 @@ const modalLoading = ref(false)
 const modalError = ref('')
 const selectedProjectId = ref('')
 const algorithmType = ref('unknown')
-const form = ref({ adapter: 'auto', primitive: '', seedHex: '', nBits: 1000000, mSeq: 10 })
-const adapterOptions = [
-  { label: '自动（推荐）', value: 'auto' },
-  { label: 'Hash_DRBG', value: 'hash_drbg' },
-  { label: 'CTR_DRBG', value: 'ctr_drbg' },
-  { label: 'Stream', value: 'stream' }
-]
+const form = ref({ seedHex: '', nBits: 1000000, mSeq: 10 })
 
 function languageLabel(lang) {
   if (lang === 'python') return 'Python'
@@ -201,23 +189,15 @@ async function openRandomnessModal(item) {
   showModal.value = true
   modalError.value = ''
   modalLoading.value = true
-  form.value = { adapter: 'auto', primitive: '', seedHex: '', nBits: 1000000, mSeq: 10 }
+  form.value = { seedHex: '', nBits: 1000000, mSeq: 10 }
   try {
     const gp = await getProject(item.projectId)
     if (gp && gp.code === 200 && gp.data && gp.data.metadata) {
       const meta = gp.data.metadata || {}
-      if (meta.algorithm_type) algorithmType.value = meta.algorithm_type
-      if (meta.primitive) form.value.primitive = meta.primitive
-    }
-    if (!algorithmType.value || algorithmType.value === 'unknown') {
-      const res = await suggestAdapter(item.projectId)
-      if (res && res.code === 200 && res.data) {
-        algorithmType.value = res.data.algorithmType || 'unknown'
-        form.value.adapter = res.data.adapterSuggested || 'auto'
-      }
+        if (meta.algorithm_type) algorithmType.value = meta.algorithm_type
     }
   } catch {
-    modalError.value = '无法获取适配器建议，您可手动选择'
+    modalError.value = '无法获取项目信息，请稍后再试'
   } finally {
     modalLoading.value = false
   }
@@ -227,26 +207,33 @@ async function submitRandomness() {
   if (testing.value) return
   modalError.value = ''
   const f = form.value
-  if (!f.primitive || !f.primitive.trim()) { modalError.value = '请输入原语函数名'; return }
   if (!Number.isFinite(+f.nBits) || +f.nBits < 20000) { modalError.value = '位数至少为 20000'; return }
   if (!Number.isFinite(+f.mSeq) || +f.mSeq < 1) { modalError.value = '序列数至少为 1'; return }
-  if (f.seedHex && !/^((0x)?[0-9a-fA-F]+)$/.test(f.seedHex.trim())) { modalError.value = '种子必须为十六进制'; return }
+  if (f.seedHex) {
+    const seed = f.seedHex.trim()
+    const m = seed.match(/^0x([0-9a-fA-F]+)$|^([0-9a-fA-F]+)$/)
+    if (!m) { modalError.value = '种子必须为十六进制'; return }
+    const hexPart = (m[1] || m[2] || '')
+    if (hexPart.length % 2 !== 0) { modalError.value = '种子必须为偶数位十六进制'; return }
+  }
   try {
     testing.value = true
     const payload = {
       projectId: selectedProjectId.value,
-      adapter: f.adapter || 'auto',
-      primitive: (f.primitive && f.primitive.trim()) || (algorithmType.value === 'block_cipher' ? 'primitive_encrypt_block' : (algorithmType.value === 'stream_cipher' ? 'primitive_keystream' : (algorithmType.value === 'xof' ? 'primitive_xof' : 'primitive_hash'))),
+      primitive: 'primitive',
       seedHex: f.seedHex ? f.seedHex.trim() : undefined,
       nBits: +f.nBits,
       mSeq: +f.mSeq
     }
     const res = await startRandomnessAdapter(payload)
-    if (res && res.code === 200 && res.data && res.data.jobId) {
-      localStorage.setItem('randomness-job-id', res.data.jobId)
-      localStorage.setItem('randomness-project-id', selectedProjectId.value)
-      const startedCN = new Date().toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
-      localStorage.setItem('randomness-job-started-at', startedCN)
+    if (res && res.code === 200) {
+      const jid = res.data && res.data.jobId
+      if (jid) {
+        localStorage.setItem('randomness-job-id', jid)
+        localStorage.setItem('randomness-project-id', selectedProjectId.value)
+        const startedCN = new Date().toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
+        localStorage.setItem('randomness-job-started-at', startedCN)
+      }
       showModal.value = false
       router.push('/tasks/index')
     } else {
