@@ -15,6 +15,7 @@ from owl_framework.asyncsched.manager import TaskManager
 from owl_framework.asyncsched.task import record_logininfor
 from owl_system.domain.entity import SysLogininfor
 from owl_system.service import SysConfigService,SysUserService
+from owl_common.owl.config import CONFIG_CACHE
 from owl_admin.ext import lm,redis_cache
 from .token import TokenService
 from .sys_permission import SysPermissionService
@@ -57,6 +58,9 @@ class LoginService:
             )
             TaskManager.execute(record_logininfor,logininfor)
             raise ServiceException("用户名或密码不匹配")
+        enable_email_verify = str(CONFIG_CACHE.get('mail.enable_email_verify', 'true')).lower() == 'true'
+        if enable_email_verify and not getattr(sysuser, 'email_verified', False):
+            raise ServiceException("邮箱未验证，请先完成邮箱验证")
         logininfor = cls.build_logininfor(
             login.username, 
             Constants.LOGIN_SUCCESS, 

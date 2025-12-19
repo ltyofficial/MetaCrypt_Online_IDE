@@ -20,8 +20,7 @@ class LoginBody(VoModel):
     
     
 class RegisterBody(LoginBody):
-    
-    pass
+    email: Annotated[str, Field(..., example='user@example.com')]
 
 
 class ProjectSaveBody(VoModel):

@@ -21,7 +21,7 @@ class SysUserMapper:
     """
 
     default_fields = {
-        "user_id", "dept_id", "user_name", "nick_name", "email", "phonenumber",
+        "user_id", "dept_id", "user_name", "nick_name", "email", "email_verified", "email_token", "email_token_expire", "phonenumber",
         "avatar", "status", "password", "sex", "del_flag", "login_ip", 
         "login_date", "create_by", "create_time", "update_by", "update_time",
         "remark"
@@ -251,7 +251,7 @@ class SysUserMapper:
             int: 新增记录的ID
         """
         fields = {
-            "user_id", "dept_id", "user_name", "nick_name", "email", "avatar",
+            "user_id", "dept_id", "user_name", "nick_name", "email", "email_verified", "email_token", "email_token_expire", "avatar",
             "phonenumber", "sex", "password", "status", "create_by", "create_time", "remark"
         }
         data = user.model_dump(
@@ -280,7 +280,7 @@ class SysUserMapper:
             int: 修改数量
         """
         fields = {
-            "dept_id", "user_name", "nick_name", "email", "avatar", "login_ip",
+            "dept_id", "user_name", "nick_name", "email", "email_verified", "email_token", "email_token_expire", "avatar", "login_ip",
             "phonenumber", "sex", "password", "login_date", "status", "update_by", 
             "remark"
         }
@@ -420,3 +420,26 @@ class SysUserMapper:
         stmt = select(*columns).where(SysUserPo.email==email)
         row = db.session.execute(stmt).one_or_none()
         return columns.cast(row,SysUser) if row else None
+
+    @classmethod
+    def select_user_by_email_token(cls, token: str) -> Optional[SysUser]:
+        fields = {
+            "user_id", "user_name", "nick_name", "email", "email_verified", "email_token", "email_token_expire",
+            "password", "status", "del_flag"
+        }
+        columns = ColumnEntityList(SysUserPo, fields, alia_prefix=False)
+        stmt = select(*columns).where(SysUserPo.email_token==token, SysUserPo.del_flag=='0')
+        row = db.session.execute(stmt).one_or_none()
+        return columns.cast(row, SysUser) if row else None
+
+    @classmethod
+    @Transactional(db.session)
+    def mark_email_verified(cls, user_id: int) -> int:
+        stmt = update(SysUserPo).where(SysUserPo.user_id==user_id).values(email_verified=1, email_token=None, email_token_expire=None)
+        return db.session.execute(stmt).rowcount
+
+    @classmethod
+    @Transactional(db.session)
+    def update_email_token(cls, user_id: int, token: str, expire_at) -> int:
+        stmt = update(SysUserPo).where(SysUserPo.user_id==user_id).values(email_token=token, email_token_expire=expire_at)
+        return db.session.execute(stmt).rowcount

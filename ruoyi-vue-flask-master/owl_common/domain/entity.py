@@ -104,6 +104,22 @@ class SysUser(AuditEntity):
         Field(default=None),
         ExcelField(name="用户邮箱")
     ]
+
+    email_verified: Annotated[
+        Optional[bool],
+        Field(default=None)
+    ]
+
+    email_token: Annotated[
+        Optional[str],
+        Field(default=None, exclude=True)
+    ]
+
+    email_token_expire: Annotated[
+        Optional[datetime],
+        BeforeValidator(to_datetime()),
+        Field(default=None, exclude=True)
+    ]
     
     phonenumber: Annotated[
         Optional[str],

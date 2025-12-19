@@ -172,6 +172,18 @@ class SysUserService:
         if eo and eo.email != user_email:
             return UserConstants.NOT_UNIQUE
         return UserConstants.UNIQUE
+
+    @classmethod
+    def select_user_by_email_token(cls, token: str) -> Optional[SysUser]:
+        return SysUserMapper.select_user_by_email_token(token)
+
+    @classmethod
+    def mark_email_verified(cls, user_id: int) -> int:
+        return SysUserMapper.mark_email_verified(user_id)
+
+    @classmethod
+    def refresh_email_token(cls, user_id: int, token: str, expire_at):
+        return SysUserMapper.update_email_token(user_id, token, expire_at)
     
     @classmethod
     def check_user_allowed(cls, user: SysUser):

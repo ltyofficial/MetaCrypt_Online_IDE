@@ -13,3 +13,14 @@ token:
     header: 'Authorization'
     secret: 'abcdefghijklmnopqrstuvwxyz'
     expireTime: 30
+
+mail:
+  host: 'smtp.163.com'
+  port: 465
+  user: 'metacrypto_noreply@163.com'
+  password: 'ALgzd9UNzsmnz3dZ'
+  use_ssl: true
+  from: 'metacrypto_noreply@163.com'
+  verify_base_url: ''
+  verify_token_ttl_minutes: 30
+  enable_email_verify: true
