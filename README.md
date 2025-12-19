@@ -4,7 +4,8 @@ Metacrypto 将三类子工程集中在一个仓库中：
 
 1. **LC-PLT**：基于 CUDA 的线性复杂度快速检测（论文《基于 CUDA 并行的线性复杂度快速检测方法》实现）。
 2. **randomness-master**：Go 版 GM/T 0005-2021 随机性测试套件，已内置 LC-PLT GPU 加速路径。
-3. **16blockly + ruoyi-vue-flask**：支持 Blockly 风格算法编排、项目管理与随机性检测任务编排的前后端系统。
+3. **RuoYi-Vue3 + ruoyi-vue-flask**：当前默认前端/后端组合，负责任务编排、管理与随机性检测可视化。
+4. **16blockly（可选/保留）**：早期 Blockly 风格前端，保留在仓库中，可按需继续使用。
 
 本 README 旨在帮助你快速理解整体架构、依赖以及本地/生产环境的搭建流程。
 
@@ -17,10 +18,29 @@ metacrypto/
 ├── lcplt/                     # CUDA 核心、C API、Go/Python 绑定
 ├── randomness-master/         # Go 随机性检测库（15 项测试 + rddetector 工具）
 ├── ruoyi-vue-flask-master/    # Flask (RuoYi 风格) 后端 + 管理端 UI
-├── 16blockly/                 # Vue3 + Vite + Blockly 可视化前端
+├── RuoYi-Vue3/                # 现用 Vue3 前端（与后端接口对齐）
+├── 16blockly/                 # 早期 Blockly 前端（可选）
 ├── API.md                     # 后端业务 API 文档（项目管理、随机性任务）
 └── README.md                  # 本文件
 ```
+
+### Docker 一键部署（RuoYi-Vue3 前端 + Flask 后端 + MySQL/Redis）
+
+位于 `docker/` 目录，已封装前后端镜像构建与依赖镜像：
+
+```bash
+cd docker
+docker compose build
+docker compose up -d
+```
+
+默认端口：
+- MySQL: 3306（root 密码 555666，数据库 metacrypto）
+- Redis: 6379
+- 后端: 9001（waitress）
+- 前端: 8080（nginx，/api 反向代理后端）
+
+注意：首次构建需能拉取 Docker Hub 基础镜像；若网络不佳可配置镜像加速或重试。
 
 整体调用链：
 
@@ -105,7 +125,20 @@ python owl_admin/app.py
 
 后端默认监听 `http://0.0.0.0:9001`。`sys_randomness_task` 表在首次任务运行时会自动创建。
 
-### 4. Blockly 前端（16blockly）
+### 4. 前端（RuoYi-Vue3，当前默认）
+
+```bash
+cd RuoYi-Vue3
+npm install
+echo VITE_APP_BASE_API=/api > .env.development
+npm run dev   # 默认 http://localhost:5173
+```
+
+Vite 开发代理会把 `/api` 前缀转发到 `http://localhost:9001`（与后端保持一致）。如需构建发布版，使用 `npm run build:prod`，产物位于 `dist/`。
+
+### 4bis. 早期 Blockly 前端（16blockly，可选）
+
+仍可按需启动：
 
 ```bash
 cd 16blockly
@@ -114,7 +147,7 @@ echo VITE_APP_BASE_API=/api > .env.development
 npm run dev   # 默认 http://localhost:3001
 ```
 
-Vite 代理会把 `/api` 前缀代理到 `http://localhost:9001`。如需管理后台，可在 `ruoyi-vue-flask-master/owl-ui` 下执行同样的 `npm install && npm run dev`。
+其接口前缀同样指向后端 `/api`。
 
 ---
 

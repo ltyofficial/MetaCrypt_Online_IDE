@@ -107,6 +107,7 @@ class SysUser(AuditEntity):
 
     email_verified: Annotated[
         Optional[bool],
+        BeforeValidator(lambda v: bool(int(v)) if v is not None else None),
         Field(default=None)
     ]
 

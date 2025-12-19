@@ -1,0 +1,64 @@
+version: "3.9"
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: mc-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: 555666
+      MYSQL_DATABASE: metacrypto
+      TZ: Asia/Shanghai
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - ../mysql-data:/var/lib/mysql
+      - ../sql:/docker-entrypoint-initdb.d
+    ports:
+      - "3306:3306"
+
+  redis:
+    image: redis:7
+    container_name: mc-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ../redis-data:/data
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    container_name: mc-backend
+    depends_on:
+      - mysql
+      - redis
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: admin
+      DB_PASS: 555666
+      DB_NAME: ruoyi2owl
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MAIL_ENABLE_VERIFY: "true"
+      MAIL_VERIFY_BASE_URL: "http://localhost"
+    ports:
+      - "9001:9001"
+    volumes:
+      - ../ruoyi-vue-flask-master:/app
+      - ../ruoyi-vue-flask-master/owl_admin/config/app.yml:/app/owl_admin/config/app.yml:ro
+    working_dir: /app
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    container_name: mc-frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+networks:
+  default:
+    driver: bridge

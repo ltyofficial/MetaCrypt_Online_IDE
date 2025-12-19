@@ -5,16 +5,9 @@
 !API.md
 !ruoyi-vue-flask-master/
 !RuoYi-Vue3/
+!docker/
 !lcplt/
 !randomness-master/
-
-# 16blockly 前端构建与依赖产物
-16blockly/node_modules/
-16blockly/dist/
-16blockly/.DS_Store
-16blockly/.env.local
-16blockly/.env.*.local
-16blockly/.cache/
 
 # ruoyi-vue-flask-master 前端子项目构建与依赖产物
 ruoyi-vue-flask-master/owl-ui/node_modules/
