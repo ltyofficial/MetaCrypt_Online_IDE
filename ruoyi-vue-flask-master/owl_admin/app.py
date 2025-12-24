@@ -40,8 +40,11 @@ def create_app() -> Flask:
     return app
 
 
+# 供 WSGI 服务器直接引用的全局应用实例
+app = create_app()
+
+
 if __name__ == "__main__":
-    app = create_app()
     # 打印路由映射，帮助排查 404 的真实原因
     try:
         print("==== URL MAP START ====")

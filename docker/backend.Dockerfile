@@ -11,4 +11,4 @@ RUN pip install --no-cache-dir -r bin/requirements.txt
 ENV PYTHONUNBUFFERED=1
 
 # 启动后端；如需修改端口，在 compose 中映射
-CMD ["waitress-serve", "--listen=0.0.0.0:9001", "owl_admin.app:create_app"]
+CMD ["waitress-serve", "--listen=0.0.0.0:9001", "owl_admin.app:app"]

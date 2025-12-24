@@ -9,6 +9,19 @@ owl:
   env: 'dev'
   profile: ruoyi
 
+flask:
+  secret_key: 'your_secret_key'
+  debug: false
+  testing: false
+  CORS_ORIGINS: '*'
+  SQLALCHEMY_DATABASE_URI: 'mysql+pymysql://root:555666@mysql:3306/ruoyi2owl?charset=utf8mb4'
+  SQLALCHEMY_TRACK_MODIFICATIONS: true
+  SQLALCHEMY_ECHO: false
+  SQLALCHEMY_POOL_SIZE: 5
+  SQLALCHEMY_POOL_TIMEOUT: 10
+  SQLALCHEMY_POOL_RECYCLE: 500
+  REDIS_URL: "redis://redis:6379?db=1"
+
 token:
     header: 'Authorization'
     secret: 'abcdefghijklmnopqrstuvwxyz'
@@ -23,4 +36,4 @@ mail:
   from: 'metacrypto_noreply@163.com'
   verify_base_url: ''
   verify_token_ttl_minutes: 30
-  enable_email_verify: true
+  enable_email_verify: false

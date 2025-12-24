@@ -6,11 +6,11 @@ services:
     container_name: mc-mysql
     environment:
       MYSQL_ROOT_PASSWORD: 555666
-      MYSQL_DATABASE: metacrypto
+      MYSQL_DATABASE: ruoyi2owl
       TZ: Asia/Shanghai
     volumes:
       - ../mysql-data:/var/lib/mysql
-      - ../sql:/docker-entrypoint-initdb.d
+      - ../ruoyi-vue-flask-master/sql:/docker-entrypoint-initdb.d
     ports:
       - "3306:3306"
 
@@ -34,7 +34,7 @@ services:
     environment:
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_USER: admin
+      DB_USER: root
       DB_PASS: 555666
       DB_NAME: ruoyi2owl
       REDIS_HOST: redis

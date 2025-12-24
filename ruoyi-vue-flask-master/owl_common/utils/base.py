@@ -416,12 +416,22 @@ class IpUtil:
             str: ip
         '''
         ip = None
+        # 优先使用代理头/直连源地址
         if 'HTTP_X_FORWARDED_FOR' in request.headers:
             ip = request.headers['HTTP_X_FORWARDED_FOR']
         elif 'REMOTE_ADDR' in request.headers:
             ip = request.headers['REMOTE_ADDR']
-        ip, _ = request.host.rsplit(':', 1)
-        ip = "127.0.0.1" if ip == "localhost" else ip
+
+        # 兜底用 host 解析，容错无端口或 IPv6
+        if not ip:
+            host = request.host or ''
+            host = host.strip('[]')  # 去掉 IPv6 方括号
+            if ':' in host:
+                ip = host.rsplit(':', 1)[0]
+            else:
+                ip = host
+
+        ip = "127.0.0.1" if ip in ("localhost", "") else ip
         return ip
     
     @classmethod
