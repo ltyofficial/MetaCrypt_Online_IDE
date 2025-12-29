@@ -2,13 +2,14 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# ¿½±´ºó¶Ë´úÂë£¨compose »á¹ÒÔØÊµÊ±¸üÐÂ£©
+# ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë´ï¿½ï¿½ë£¨compose ï¿½ï¿½ï¿½ï¿½ï¿½ÊµÊ±ï¿½ï¿½ï¿½Â£ï¿½
 COPY ruoyi-vue-flask-master/ /app/
 
-# °²×°ÒÀÀµ
-RUN pip install --no-cache-dir -r bin/requirements.txt
+# ï¿½ï¿½×°ï¿½ï¿½ï¿½ï¿½
+# ×°
+RUN pip install --no-cache-dir -r bin/requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 ENV PYTHONUNBUFFERED=1
 
-# Æô¶¯ºó¶Ë£»ÈçÐèÐÞ¸Ä¶Ë¿Ú£¬ÔÚ compose ÖÐÓ³Éä
+# ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Þ¸Ä¶Ë¿Ú£ï¿½ï¿½ï¿½ compose ï¿½ï¿½Ó³ï¿½ï¿½
 CMD ["waitress-serve", "--listen=0.0.0.0:9001", "owl_admin.app:app"]

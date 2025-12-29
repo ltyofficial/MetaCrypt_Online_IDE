@@ -3,8 +3,9 @@ FROM node:18-bullseye AS build
 WORKDIR /app/RuoYi-Vue3
 
 # Install deps first to pull Linux optional binaries
-COPY RuoYi-Vue3/package.json RuoYi-Vue3/package-lock.json ./
-RUN npm cache clean --force \
+COPY RuoYi-Vue3/package.json ./
+RUN npm config set registry https://registry.npmmirror.com \
+  && npm cache clean --force \
   && npm install
 
 # Copy source then patch native deps
