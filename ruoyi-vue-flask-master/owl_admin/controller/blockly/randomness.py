@@ -71,7 +71,15 @@ def _safe_update_task(job_id: str, values: Dict[str, Any]) -> None:
 
 def _resolve_randomness_root() -> str:
     """寻找 randomness-master 根目录"""
-    # 优先：与本项目同级的 randomness-master 目录
+    # 优先：环境变量指定
+    env_root = os.environ.get('RANDOMNESS_ROOT', '').strip()
+    if env_root and os.path.isdir(env_root):
+        return env_root
+    # Docker 环境：/app/randomness-master
+    docker_path = '/app/randomness-master'
+    if os.path.isdir(docker_path):
+        return docker_path
+    # 与本项目同级的 randomness-master 目录
     default_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', 'randomness-master'))
     if os.path.isdir(default_path):
         return default_path

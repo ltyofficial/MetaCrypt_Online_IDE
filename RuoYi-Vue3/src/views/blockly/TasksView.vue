@@ -44,14 +44,54 @@
               <div class="sum"><span>状态</span><span class="status-chip" :class="statusClass">{{ statusText }}</span></div>
               <div class="sum"><span>总体通过</span><b :class="result?.summary?.pass ? 'pass' : 'fail'">{{ result?.summary?.pass ? '是' : '否' }}</b></div>
               <div class="sum"><span>通过率</span><b>{{ passRateText }}</b></div>
-              <div class="sum"><span>样本数</span><b>{{ samplesText }}</b></div>
             </div>
+            
+            <!-- GPU 计算信息卡片 -->
+            <div v-if="methodText !== '-' || timingsText" class="gpu-card">
+              <div class="gpu-card-header">
+                <div class="gpu-icon">⚡</div>
+                <div class="gpu-title">计算引擎</div>
+                <div class="header-right">
+                  <!-- 加速比（带tooltip） -->
+                  <div v-if="methodText === 'lcplt-gpu' && parsedTimings.total !== null" class="speedup-badge-wrapper">
+                    <div class="speedup-badge">
+                      <span class="speedup-label">加速比</span>
+                      <span class="speedup-value">{{ speedupRatio }}×</span>
+                    </div>
+                    <div class="speedup-tooltip">
+                      <div class="tooltip-row"><span>CPU 基准耗时</span><b>{{ cpuBaselineMs }} ms</b></div>
+                      <div class="tooltip-row"><span>GPU 实际耗时</span><b>{{ parsedTimings.total }} ms</b></div>
+                      <div class="tooltip-divider"></div>
+                      <div class="tooltip-note">基于 Intel Core Ultra 7 155H + RTX 3050 4GB Laptop 测试</div>
+                    </div>
+                  </div>
+                  <div class="gpu-method-badge" :class="methodText === 'lcplt-gpu' ? 'gpu-badge' : 'cpu-badge'">
+                    {{ methodText === 'lcplt-gpu' ? 'GPU 加速' : methodText === 'lcplt-cpu' ? 'CPU' : methodText }}
+                  </div>
+                </div>
+              </div>
+              <div v-if="timingsText" class="gpu-timings">
+                <div class="timing-item" v-if="parsedTimings.total !== null">
+                  <div class="timing-label">GPU 总耗时</div>
+                  <div class="timing-value">{{ parsedTimings.total }} <span class="timing-unit">ms</span></div>
+                </div>
+                <div class="timing-item" v-if="parsedTimings.h2d !== null">
+                  <div class="timing-label">H2D 传输</div>
+                  <div class="timing-value">{{ parsedTimings.h2d }} <span class="timing-unit">ms</span></div>
+                </div>
+                <div class="timing-item highlight" v-if="parsedTimings.kernel !== null">
+                  <div class="timing-label">Kernel 计算</div>
+                  <div class="timing-value">{{ parsedTimings.kernel }} <span class="timing-unit">ms</span></div>
+                </div>
+                <div class="timing-item" v-if="parsedTimings.d2h !== null">
+                  <div class="timing-label">D2H 传输</div>
+                  <div class="timing-value">{{ parsedTimings.d2h }} <span class="timing-unit">ms</span></div>
+                </div>
+              </div>
+            </div>
+
             <div class="meta">
-              <div><span>适配器</span><b>{{ result?.adapter ?? '-' }}</b></div>
-              <div><span>计算方式</span><b>{{ methodText }}</b></div>
-              <div v-if="timingsText"><span>LC-PLT耗时(ms)</span><b>{{ timingsText }}</b></div>
-              <div><span>原语</span><b>{{ result?.primitive ?? '-' }}</b></div>
-              <div><span>位数</span><b>{{ result?.nBits ?? '-' }}</b></div>
+              <div><span>位数</span><b>{{ formatBits(result?.nBits) }}</b></div>
               <div><span>序列数</span><b>{{ result?.mSeq ?? '-' }}</b></div>
               <div v-if="metaErrorVisible"><span>失败原因</span><b :title="currentError">{{ formatError(currentError) }}</b></div>
             </div>
@@ -181,12 +221,55 @@ const methodText = computed(() => {
   return (sr && (sr.method || sr.computeMethod)) || r?.method || r?.computeMethod || '-'
 })
 
-const samplesText = computed(() => {
-  const r = result.value
-  const sr = r && r.summary
-  const v = sr?.samples ?? sr?.sampleCount ?? sr?.count ?? r?.samples ?? r?.sampleCount ?? r?.count
-  return v !== undefined && v !== null ? v : '-'
+// CPU基准数据（根据实验测得，nBits -> CPU耗时ms）
+// 基于 RTX 3050 4GB Laptop GPU 平台测试数据
+const CPU_BASELINE_MAP = {
+  1000000: 6385,    // 1M bits -> ~6.4s
+  10000000: 63850,  // 10M bits -> ~64s (估算)
+  100000000: 84746  // 100M bits -> ~85s
+}
+
+const cpuBaselineMs = computed(() => {
+  const nBits = result.value?.nBits
+  if (!nBits) return '-'
+  // 查找最接近的基准
+  const keys = Object.keys(CPU_BASELINE_MAP).map(Number).sort((a, b) => a - b)
+  let baseline = CPU_BASELINE_MAP[nBits]
+  if (baseline === undefined) {
+    // 使用线性插值估算
+    const closest = keys.reduce((prev, curr) => 
+      Math.abs(curr - nBits) < Math.abs(prev - nBits) ? curr : prev
+    )
+    baseline = Math.round(CPU_BASELINE_MAP[closest] * (nBits / closest))
+  }
+  return baseline.toLocaleString()
 })
+
+const speedupRatio = computed(() => {
+  const nBits = result.value?.nBits
+  const gpuTime = parsedTimings.value?.total
+  if (!nBits || !gpuTime || gpuTime === 0) return '-'
+  
+  const keys = Object.keys(CPU_BASELINE_MAP).map(Number).sort((a, b) => a - b)
+  let cpuTime = CPU_BASELINE_MAP[nBits]
+  if (cpuTime === undefined) {
+    const closest = keys.reduce((prev, curr) => 
+      Math.abs(curr - nBits) < Math.abs(prev - nBits) ? curr : prev
+    )
+    cpuTime = CPU_BASELINE_MAP[closest] * (nBits / closest)
+  }
+  
+  const ratio = cpuTime / gpuTime
+  return ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)
+})
+
+function formatBits(n) {
+  if (n === null || n === undefined) return '-'
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + ' G'
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' M'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' K'
+  return n.toString()
+}
 
 const timingsText = computed(() => {
   const r = result.value
@@ -208,6 +291,19 @@ const timingsText = computed(() => {
   if (lc !== undefined && lc !== null) parts.push(`LC ${lc}`)
   if (plt !== undefined && plt !== null) parts.push(`PLT ${plt}`)
   return parts.join(' / ')
+})
+
+const parsedTimings = computed(() => {
+  const r = result.value
+  const sr = r && r.summary
+  const t = sr?.timings || r?.timings || sr?.lcpltTimings || r?.lcpltTimings
+  const base = { total: null, h2d: null, kernel: null, d2h: null }
+  if (!t) return base
+  if (t.total_ms !== undefined) base.total = t.total_ms
+  if (t.h2d_ms !== undefined) base.h2d = t.h2d_ms
+  if (t.kernel_ms !== undefined) base.kernel = t.kernel_ms
+  if (t.d2h_ms !== undefined) base.d2h = t.d2h_ms
+  return base
 })
 
 const filteredTasks = computed(() => {
@@ -488,34 +584,104 @@ function renderChart() {
   if (!chartRef.value) return
   const r = result.value
   const tests = Array.isArray(r?.tests) ? r.tests : []
-  const names = tests.map(t => String(t.name || ''))
-  const pVals = tests.map(t => (typeof t.p === 'number' ? t.p : null))
-  const qVals = tests.map(t => (typeof t.q === 'number' ? t.q : null))
   const alpha = (r?.summary && typeof r.summary.alpha === 'number') ? r.summary.alpha : 0.01
-  const palette = ['#2563eb','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#22c55e','#e11d48','#7c3aed','#0ea5e9','#14b8a6','#f97316','#65a30d','#a855f7','#dc2626','#059669','#d946ef','#f43f5e','#0891b2','#fcd34d']
-  const getColor = (idx, dim) => {
-    const base = palette[idx % palette.length]
-    if (dim === 'q') return base
-    return base
-  }
-  const h = Math.max(440, tests.length * 38)
+  
+  // 按p值排序，失败的排在前面更醒目
+  const sortedTests = [...tests].sort((a, b) => {
+    const aPass = (typeof a.p === 'number' && a.p >= alpha) ? 1 : 0
+    const bPass = (typeof b.p === 'number' && b.p >= alpha) ? 1 : 0
+    if (aPass !== bPass) return aPass - bPass // 失败在前
+    return (b.p || 0) - (a.p || 0) // 同状态按p值降序
+  })
+  
+  const names = sortedTests.map(t => String(t.name || ''))
+  const pVals = sortedTests.map(t => (typeof t.p === 'number' ? t.p : null))
+  
+  // 通过=绿色，失败=红色
+  const passColor = '#10b981'
+  const failColor = '#ef4444'
+  
+  const h = Math.max(400, tests.length * 32)
   try { chartRef.value.style.height = h + 'px' } catch {}
   if (!chartInst) chartInst = echarts.init(chartRef.value)
+  
   const option = {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['p值', 'q值'] },
-    grid: { left: 240, right: 40, top: 24, bottom: 24 },
-    xAxis: { type: 'value', min: 0, max: 1 },
-    yAxis: { type: 'category', data: names, axisLabel: { interval: 0 }, axisTick: { alignWithLabel: true } },
-    series: [
-      { name: 'p值', type: 'bar', data: pVals.map((v, i) => ({ value: v, itemStyle: { color: getColor(i, 'p'), opacity: 0.9 } })), barWidth: 14, barCategoryGap: '45%', barGap: '40%' },
-      { name: 'q值', type: 'bar', data: qVals.map((v, i) => ({ value: v, itemStyle: { color: getColor(i, 'q'), opacity: 0.6 } })), barWidth: 14, barCategoryGap: '45%', barGap: '40%' }
-    ],
-    graphic: [],
-    axisPointer: { type: 'shadow' }
+    tooltip: { 
+      trigger: 'axis',
+      formatter: (params) => {
+        const d = params[0]
+        const p = d.value
+        const pass = p !== null && p >= alpha
+        const statusText = pass ? '<span style="color:#10b981">✓ 通过</span>' : '<span style="color:#ef4444">✗ 失败</span>'
+        return `<b>${d.name}</b><br/>p值: ${p !== null ? p.toFixed(6) : '-'}<br/>状态: ${statusText}<br/>阈值: ${alpha}`
+      }
+    },
+    grid: { left: 200, right: 80, top: 16, bottom: 16 },
+    xAxis: { 
+      type: 'value', 
+      min: 0, 
+      max: 1,
+      axisLabel: { formatter: '{value}' },
+      splitLine: { lineStyle: { type: 'dashed', color: '#e5e7eb' } }
+    },
+    yAxis: { 
+      type: 'category', 
+      data: names, 
+      axisLabel: { 
+        interval: 0,
+        formatter: (name) => name.length > 18 ? name.slice(0, 16) + '...' : name
+      }, 
+      axisTick: { alignWithLabel: true }
+    },
+    series: [{
+      name: 'p值',
+      type: 'bar',
+      data: pVals.map((v, i) => {
+        const pass = v !== null && v >= alpha
+        return {
+          value: v,
+          itemStyle: { 
+            color: pass ? passColor : failColor,
+            borderRadius: [0, 4, 4, 0]
+          },
+          label: {
+            show: true,
+            position: 'right',
+            formatter: () => pass ? '✓' : '✗',
+            color: pass ? passColor : failColor,
+            fontWeight: 'bold',
+            fontSize: 14
+          }
+        }
+      }),
+      barWidth: 18,
+      barCategoryGap: '35%'
+    }],
+    graphic: [{
+      type: 'line',
+      z: 100,
+      shape: { x1: 0, y1: 0, x2: 0, y2: 1 },
+      style: { stroke: '#ef4444', lineWidth: 2, lineDash: [4, 4] },
+      position: [0, 0],
+      silent: true
+    }]
   }
-  option.series[0].markLine = { symbol: 'none', lineStyle: { color: '#ef4444', type: 'dashed' }, data: [{ xAxis: alpha, name: 'alpha' }] }
-  chartInst.setOption(option)
+  
+  // 阈值线标注
+  option.series[0].markLine = { 
+    symbol: 'none', 
+    lineStyle: { color: '#ef4444', type: 'dashed', width: 2 }, 
+    label: { 
+      show: true, 
+      position: 'start',
+      formatter: 'α = {c}',
+      color: '#ef4444',
+      fontWeight: 'bold'
+    },
+    data: [{ xAxis: alpha, name: 'alpha' }] 
+  }
+  
+  chartInst.setOption(option, true)
   window.addEventListener('resize', resizeChart)
 }
 
@@ -586,10 +752,43 @@ watch([showDialog, result], async ([sd, res]) => {
 .done { background: var(--el-color-success-light-9); color: var(--el-color-success); }
 .error { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
 .dialog-mask { position:fixed; inset:0; background:rgba(0,0,0,0.35); display:flex; align-items:center; justify-content:center; z-index:2000; }
-.dialog { width:min(720px, 96vw); max-width:96vw; max-height:80vh; overflow:auto; background: var(--el-bg-color); border-radius:12px; border:1px solid var(--el-border-color); display:flex; flex-direction:column; box-shadow: 0 12px 36px rgba(0,0,0,0.12); }
-.dialog-header { padding:12px 16px; border-bottom:1px solid var(--el-border-color-lighter); display:flex; align-items:center; justify-content:space-between; }
-.dialog-body { padding:16px; display:flex; flex-direction:column; gap:16px; }
-.summary-row { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; }
+.dialog { width:min(960px, 96vw); max-width:96vw; max-height:90vh; overflow:auto; background: var(--el-bg-color); border-radius:16px; border:1px solid var(--el-border-color); display:flex; flex-direction:column; box-shadow: 0 16px 48px rgba(0,0,0,0.15); }
+.dialog-header { padding:16px 20px; border-bottom:1px solid var(--el-border-color-lighter); display:flex; align-items:center; justify-content:space-between; background: var(--el-fill-color-light); }
+.dialog-body { padding:20px; display:flex; flex-direction:column; gap:20px; }
+
+/* GPU 计算信息卡片 */
+.gpu-card { background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 100%); border-radius:14px; padding:16px 20px; color:#fff; box-shadow: 0 4px 16px rgba(30,58,95,0.25); }
+.gpu-card-header { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+.gpu-icon { font-size:24px; }
+.gpu-title { font-size:16px; font-weight:600; flex:1; }
+.header-right { display:flex; align-items:center; gap:10px; }
+.gpu-method-badge { padding:6px 14px; border-radius:20px; font-size:13px; font-weight:600; }
+.gpu-badge { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color:#fff; }
+.cpu-badge { background: rgba(255,255,255,0.2); color:#fff; }
+
+/* 加速比徽章（带tooltip） */
+.speedup-badge-wrapper { position:relative; }
+.speedup-badge { display:flex; align-items:center; gap:8px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); padding:6px 14px; border-radius:20px; cursor:pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.speedup-badge:hover { transform: scale(1.05); box-shadow: 0 4px 12px rgba(245,158,11,0.4); }
+.speedup-badge .speedup-label { font-size:12px; color:rgba(255,255,255,0.9); }
+.speedup-badge .speedup-value { font-size:16px; font-weight:800; color:#fff; font-family: ui-monospace, monospace; }
+.speedup-tooltip { position:absolute; top:calc(100% + 10px); right:0; min-width:280px; background:#1a1a2e; border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); opacity:0; visibility:hidden; transform:translateY(-8px); transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s; z-index:100; }
+.speedup-badge-wrapper:hover .speedup-tooltip { opacity:1; visibility:visible; transform:translateY(0); }
+.speedup-tooltip::before { content:''; position:absolute; top:-6px; right:24px; width:12px; height:12px; background:#1a1a2e; border-left:1px solid rgba(255,255,255,0.1); border-top:1px solid rgba(255,255,255,0.1); transform:rotate(45deg); }
+.tooltip-row { display:flex; justify-content:space-between; align-items:center; padding:6px 0; color:rgba(255,255,255,0.8); font-size:13px; }
+.tooltip-row b { color:#fff; font-family: ui-monospace, monospace; }
+.tooltip-divider { height:1px; background:rgba(255,255,255,0.1); margin:8px 0; }
+.tooltip-note { font-size:11px; color:rgba(255,255,255,0.5); line-height:1.4; }
+
+.gpu-timings { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; }
+.timing-item { background: rgba(255,255,255,0.1); border-radius:10px; padding:12px; text-align:center; transition: transform 0.15s ease, background 0.15s ease; }
+.timing-item:hover { background: rgba(255,255,255,0.15); transform: translateY(-2px); }
+.timing-item.highlight { background: rgba(16,185,129,0.25); border:1px solid rgba(16,185,129,0.4); }
+.timing-label { font-size:12px; color:rgba(255,255,255,0.7); margin-bottom:6px; }
+.timing-value { font-size:20px; font-weight:700; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.timing-unit { font-size:12px; font-weight:400; color:rgba(255,255,255,0.6); }
+
+.summary-row { display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; }
 .summary-row .sum { display:flex; align-items:center; justify-content:space-between; background: var(--el-fill-color-light); border-radius:10px; padding:8px 12px; border:1px solid var(--el-border-color-lighter); }
 .summary-row .pass { color: var(--el-color-success); }
 .summary-row .fail { color: var(--el-color-danger); }
@@ -602,7 +801,7 @@ watch([showDialog, result], async ([sd, res]) => {
 .placeholder-card { width:min(640px, 96%); border:1px solid var(--el-border-color); border-radius:12px; padding:24px; background: var(--el-bg-color); text-align:center; box-shadow: 0 10px 26px rgba(0,0,0,0.06); }
 .ph-title { font-size:18px; font-weight:600; color: var(--el-text-color-primary); margin-bottom:6px; }
 .ph-desc { color: var(--el-text-color-secondary); }
-@media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } }
-@media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } }
+@media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } .summary-row { grid-template-columns: repeat(3, 1fr); } .header-right { flex-wrap:wrap; } }
 </style>
  

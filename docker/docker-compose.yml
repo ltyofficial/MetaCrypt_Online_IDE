@@ -44,6 +44,8 @@ services:
     volumes:
       - ../ruoyi-vue-flask-master:/app
       - ../ruoyi-vue-flask-master/owl_admin/config/app.yml:/app/owl_admin/config/app.yml:ro
+      # 挂载 randomness-master 用于随机性检测
+      - ../randomness-master:/app/randomness-master
     working_dir: /app
 
   frontend:

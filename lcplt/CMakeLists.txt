@@ -16,9 +16,16 @@ add_library(lcplt_cuda SHARED
     core/statistics.cpp
     core/math_utils.cpp)
 
+# ≤È’“ CUDA Toolkit
+find_package(CUDAToolkit REQUIRED)
+
 target_include_directories(lcplt_cuda
     PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE
+        ${CUDAToolkit_INCLUDE_DIRS})
+
+target_link_libraries(lcplt_cuda PRIVATE CUDA::cudart)
 
 target_compile_definitions(lcplt_cuda PRIVATE LCPLT_BUILD_DLL)
 

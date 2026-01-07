@@ -1,0 +1,10 @@
+# ninja log v6
+176	475	7894002991127802	CMakeFiles/lcplt_cuda.dir/core/math_utils.cpp.obj	a1e996cd5a08d1fb
+119	966	7894002990534607	CMakeFiles/lcplt_cuda.dir/core/statistics.cpp.obj	4e4b047f80014df6
+2574	7412	7894016566027933	CMakeFiles/lcplt_cuda.dir/core/kernel_host.cpp.obj	499d31f4a8691428
+766	10700	7894016547968069	CMakeFiles/lcplt_cuda.dir/core/kernel_bm.cu.obj	65c118d804203f28
+10702	11188	7894016647363477	lcplt_cuda.dll	3eea4afbf61fe4c7
+10702	11188	7894016647363477	lcplt_cuda.lib	3eea4afbf61fe4c7
+54	4787	7894018580725211	CMakeFiles/lcplt_cuda.dir/core/kernel_bm.cu.obj	65c118d804203f28
+4791	5244	7894018628152208	lcplt_cuda.dll	3eea4afbf61fe4c7
+4791	5244	7894018628152208	lcplt_cuda.lib	3eea4afbf61fe4c7

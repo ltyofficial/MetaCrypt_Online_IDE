@@ -14,13 +14,13 @@ flask:
   debug: false
   testing: false
   CORS_ORIGINS: '*'
-  SQLALCHEMY_DATABASE_URI: 'mysql+pymysql://root:555666@mysql:3306/ruoyi2owl?charset=utf8mb4'
+  SQLALCHEMY_DATABASE_URI: 'mysql+pymysql://root:555666@localhost:3306/ruoyi2owl?charset=utf8mb4'
   SQLALCHEMY_TRACK_MODIFICATIONS: true
   SQLALCHEMY_ECHO: false
   SQLALCHEMY_POOL_SIZE: 5
   SQLALCHEMY_POOL_TIMEOUT: 10
   SQLALCHEMY_POOL_RECYCLE: 500
-  REDIS_URL: "redis://redis:6379?db=1"
+  REDIS_URL: "redis://localhost:6379?db=1"
 
 token:
     header: 'Authorization'

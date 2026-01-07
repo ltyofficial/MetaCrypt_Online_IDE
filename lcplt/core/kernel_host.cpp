@@ -1,9 +1,15 @@
 #include "kernel_host.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <cuda_runtime.h>
 
@@ -64,12 +70,15 @@ int words_per_thread_for(const KernelArgs& args, lcplt_scheme scheme) {
 }
 
 size_t shared_bytes_for(const KernelArgs& args, lcplt_scheme scheme, int words_per_thread) {
-    (void)args;
     (void)scheme;
-    const int words_total = words_per_thread * 32;
-    const size_t bit_slots = static_cast<size_t>(words_total) * 64;
-    const size_t buffers = bit_slots * 4;  // B/C/P/T
-    return (bit_slots + buffers) * sizeof(uint8_t);
+    (void)words_per_thread;
+    // SHFL优化内核:
+    // - 主循环使用寄存器存储 + warp shuffle
+    // - 初始对齐和大移位时使用共享内存
+    // - 需要: dc[num_words] + db[num_words] = 2 * num_words
+    const int num_words = (args.block_length + 63) / 64;
+    const size_t total_words = static_cast<size_t>(num_words) * 2;
+    return total_words * sizeof(uint64_t);
 }
 
 bool check_cuda(cudaError_t err, const char* ctx) {
@@ -79,6 +88,44 @@ bool check_cuda(cudaError_t err, const char* ctx) {
     std::string msg = std::string(ctx) + ": " + cudaGetErrorString(err);
     set_last_error(msg.c_str());
     return false;
+}
+
+std::string read_env_var(const char* name) {
+    if (name == nullptr || *name == '\0') {
+        return {};
+    }
+#ifdef _WIN32
+    DWORD size = GetEnvironmentVariableA(name, nullptr, 0);
+    if (size == 0) {
+        return {};
+    }
+    std::vector<char> buf(static_cast<size_t>(size));
+    DWORD written = GetEnvironmentVariableA(name, buf.data(), size);
+    if (written == 0) {
+        return {};
+    }
+    // written does not include the null terminator.
+    return std::string(buf.data(), static_cast<size_t>(written));
+#else
+    const char* val = std::getenv(name);
+    return val ? std::string(val) : std::string();
+#endif
+}
+
+void maybe_dump_complexities(const std::vector<int>& complexities, int block_length) {
+    const std::string path = read_env_var("LCPLT_DEBUG_DUMP_PATH");
+    if (path.empty()) {
+        return;
+    }
+    std::ofstream out(path, std::ios::out | std::ios::trunc);
+    if (!out) {
+        return;
+    }
+    out << "block_length=" << block_length << " block_count=" << complexities.size() << "\n";
+    const size_t dump_n = complexities.size() < 256 ? complexities.size() : 256;
+    for (size_t i = 0; i < dump_n; ++i) {
+        out << complexities[i] << "\n";
+    }
 }
 
 }  // namespace
@@ -162,6 +209,8 @@ int run_pipeline(const KernelArgs& args, lcplt_stats* stats) {
 
     auto stop_total = std::chrono::high_resolution_clock::now();
     double total_ms = std::chrono::duration<double, std::milli>(stop_total - start_total).count();
+
+    maybe_dump_complexities(host_complexities, ctx.block_length);
 
     lcplt_stats local{};
     lcplt_stats* out = stats ? stats : &local;
