@@ -1,72 +1,126 @@
-# GPU 线性复杂度集成规划
+# GPU 线性复杂度加速模块
 
-目标：将 `lcplt_cuda` 作为 `randomness-master` 的可选加速后端，并在缺少 GPU 或 DLL 时自动回退到现有 CPU 实现。
+本模块为 `randomness` 包提供基于 CUDA 的线性复杂度检测 GPU 加速后端。
 
-## 组件拆分
+## 文件说明
 
-1. **共享库 (C ABI)**
-   - 文件：`lcplt/include/lcplt/api.h`
-   - 导出：`lcplt_run`、`lcplt_get_last_error`
-   - 产物：`lcplt_cuda.dll`/`so` (由 CMake 生成)
+### 核心代码
 
-2. **Go cgo 绑定**
-   - 新增 `gpu/lcplt_binding.go`
-   - 提供：
+| 文件 | 说明 |
+|------|------|
+| `types.go` | 数据类型定义：`Scheme`、`Timings`、`Result` 结构体 |
+| `lcplt_binding.go` | CGO 绑定，调用 `lcplt_cuda.dll` 中的 `lcplt_run` |
+| `lcplt_stub.go` | 非 CGO 构建时的桩实现（返回错误） |
+| `pack_fast.go` | **优化版** bit packing：使用 LUT 批量转换，37x 加速 |
+| `dll_path_windows.go` | Windows 平台：获取已加载 DLL 路径 |
+| `dll_path_other.go` | 非 Windows 平台：桩实现 |
 
-     ```go
-     func LinearComplexityGPU(bits []bool, m int) (float64, float64, error)
-     ```
+### 测试
 
-   - 负责：
-     - 将 `[]bool` 打包为 64-bit 小端并对齐 `n = N*m`
-     - 调用 `lcplt_run`
-     - 将 `lcplt_stats` 转为 Go 结构
+| 文件 | 说明 |
+|------|------|
+| `pack_bench_test.go` | bit packing 基准测试与正确性验证 |
 
-3. **Facade**
-   - 文件：`linear_complexity_gpu.go`
-   - 函数：`linearComplexityDispatch(bits []bool, m int) (float64, float64)`
-   - 策略：
-       1. `LCPLT_GPU=1` 强制启用 GPU
-       2. `LCPLT_GPU=0` 强制禁用
-       3. 默认 AUTO：当成功加载 `lcplt_cuda` 且数据量 ≥ `LCPLT_MIN_BITS`(默认 1e6) 时启用
-   - 失败处理：记录 `log.Printf` 并自动回退到 CPU `linearComplexity`
+### bin/ 目录（运行时依赖）
 
-4. **配置**
-   - 新增 `.env` 或 README 说明：
-     - Windows 下将 `lcplt_cuda.dll` 放在 `randomness-master/gpu/bin/`，并设定 `PATH`
-     - Linux 下导出 `LD_LIBRARY_PATH`
-   - `rddetector` 增加命令行参数 `--lcplt {auto|cpu|gpu}` 与环境变量对齐
+| 文件 | 说明 |
+|------|------|
+| `lcplt_cuda.dll` | CUDA 线性复杂度核心库 |
+| `lcplt_cuda.lib` | Windows 静态导入库（CGO 链接用） |
+| `cuda*.dll` | CUDA 运行时依赖（cublas, cufft 等） |
 
-## 调整点
+---
 
-- `structs.TestMethodArr` 无需改动，`LinearComplexity` 内部调用改为：
+## 使用方式
 
-  ```go
-  func LinearComplexityProto(bits []bool, m int) (float64, float64) {
-     if gpuEnabled() {
-        if p, q, err := LinearComplexityGPU(bits, m); err == nil {
-           return p, q
-        }
-        log.Printf("[LC-PLT] GPU fallback: %v", err)
-     }
-     return linearComplexity(bits, m)
-  }
-  ```
-- `linear_complexity.go` 中现有的 `linearComplexity` 算法保留，重命名为 `linearComplexityCPU` 以避免混淆。
-- `go.mod` 中增加 `#cgo LDFLAGS: -L${SRCDIR}/../lcplt/bin -llcplt_cuda` 或使用环境变量传入路径。
+### 环境变量
 
-## 后续步骤
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `LCPLT_GPU` | `auto` | `gpu`=强制 GPU, `cpu`=强制 CPU, `auto`=自动选择 |
+| `LCPLT_MIN_BITS` | `1000000` | 自动模式下启用 GPU 的最小比特数 |
+| `LCPLT_SCHEME` | `auto` | `a`=Scheme A, `b`=Scheme B, `auto`=自动选择 |
 
-1. 生成 `lcplt_cuda` Release 版本，拷贝到 `randomness-master/gpu/bin/`。
-2. 完成 cgo 代码：
-   - `gpu/lcplt_binding.go` (含 `// #cgo`、`C.LCPLT_SCHEME_AUTO` 等)
-   - `gpu/bits_pack.go` (提供 `packBits64` 与 `truncateBits`)
-3. 运行 `tools/run_lcplt_compare.go`，一次性触发 CPU/GPU 两条路径并对比 P/Q 及耗时：
+### API
 
-   ```powershell
-   go run ./tools/run_lcplt_compare.go -file C:\path\to\data.pi -block 500
-   ```
+```go
+import "github.com/Trisia/randomness/gpu"
 
-   该脚本内部会调用 `go run ./tools/run_linear_complexity.go`，分别在 `LCPLT_GPU=cpu` 与 `LCPLT_GPU=gpu` 环境下执行，并输出加速比。
+// 基于 []bool 输入
+result, err := gpu.LinearComplexity(bits, blockLen, gpu.SchemeAuto)
 
-4. 更新 `README.md` 和 `tools/rddetector/README`，说明如何启用 GPU。
+// 基于 []byte 输入（推荐，避免 bool 数组开销）
+result, err := gpu.LinearComplexityBytes(data, bitLength, blockLen, gpu.SchemeAuto)
+
+// 检查 GPU 是否可用
+if gpu.Supported() {
+    // GPU 可用
+}
+```
+
+### 返回结果
+
+```go
+type Result struct {
+    BitLength       int
+    BlockLength     int
+    Scheme          Scheme
+    P               float64      // P-value
+    Q               float64      // Q-value  
+    Histogram       [7]float64   // 分布直方图
+    Timings         Timings      // 性能计时
+}
+
+type Timings struct {
+    TotalMs float64  // 总耗时（含初始化）
+    H2D     float64  // Host to Device 传输
+    Kernel  float64  // GPU 核函数执行
+    D2H     float64  // Device to Host 传输
+}
+```
+
+---
+
+## 性能数据
+
+### BitPacking 优化效果（2026-01-12）
+
+| 数据规模 | 优化前 | 优化后 | 加速比 |
+|----------|--------|--------|--------|
+| 1M bits | 5.32ms | 0.14ms | **38x** |
+| 10M bits | 59.7ms | 1.35ms | **44x** |
+| 100M bits | 546ms | 14.6ms | **37x** |
+
+### GPU vs CPU 加速效果
+
+| 数据规模 | CPU 耗时 | GPU 热启动 | 加速比 |
+|----------|----------|------------|--------|
+| 1M bits | ~780ms | ~10ms | **78x** |
+| 100M bits | ~78s | ~293ms | **266x** |
+
+**注意**：首次调用有 ~100ms CUDA 初始化开销（冷启动），后续调用（热启动）可忽略此开销。
+
+---
+
+## 构建要求
+
+- Go 1.18+ with CGO enabled
+- Windows: MinGW-w64 或 MSVC
+- CUDA Runtime 12.x（已包含在 `bin/` 目录）
+
+```bash
+# 运行测试
+go test -v ./gpu
+
+# 运行基准测试
+go test -bench=. ./gpu
+```
+
+---
+
+## 更新日志
+
+| 日期 | 变更 |
+|------|------|
+| 2026-01-12 | `pack_fast.go` - BitPacking 优化，37x 加速 |
+| 2026-01-12 | 整理目录结构，删除诊断文件 |

@@ -278,7 +278,7 @@ class SysLogininfor(AuditEntity):
     os: Optional[str] = None
     
     # 登录时间
-    login_time: Annotated[Optional[datetime],Field(default_factory=datetime.now)] = None
+    login_time: Annotated[Optional[datetime],Field(default=None)]
     
     # 提示消息
     msg: Optional[str] = None

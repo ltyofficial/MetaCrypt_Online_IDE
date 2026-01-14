@@ -26,6 +26,10 @@ def create_app() -> Flask:
     db.init_app(app)
     lm.init_app(app)
     
+    # 初始化 Celery 集成
+    from owl_admin.celery_app import init_celery
+    init_celery(app)
+    
     app_completed.send(app)
     from flask import jsonify
     def _routes():

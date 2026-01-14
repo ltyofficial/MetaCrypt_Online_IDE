@@ -39,6 +39,7 @@ func main() {
 	block := flag.Int("block", 500, "block length m")
 	checkN := flag.Int("check", 32, "how many blocks to compare (from start)")
 	dll := flag.String("dll", "", "optional absolute path to lcplt_cuda.dll (default: ./gpu/bin/lcplt_cuda.dll)")
+	skipCPU := flag.Bool("skip-cpu", false, "skip CPU baseline (useful for very large inputs)")
 	flag.Parse()
 
 	if *file == "" {
@@ -135,16 +136,20 @@ func main() {
 	}
 	fmt.Printf("]\n")
 
-	// CPU baseline (force CPU path via env, because exported API doesn't expose CPU-only entry).
-	prevMode := os.Getenv("LCPLT_GPU")
-	_ = os.Setenv("LCPLT_GPU", "cpu")
-	cpuStart := time.Now()
-	cpuP, cpuQ := randomness.LinearComplexityTestBytes(data, *block)
-	cpuWall := time.Since(cpuStart)
-	_ = os.Setenv("LCPLT_GPU", prevMode)
-	fmt.Printf("CPU: P=%.12g Q=%.12g (wall=%.3fms)\n", cpuP, cpuQ, float64(cpuWall.Microseconds())/1000.0)
-	if compSum > 0 {
-		fmt.Printf("Speedup(sum_ms): %.2fx (CPU wall / sum(h2d+kernel+d2h))\n", (float64(cpuWall.Microseconds())/1000.0)/compSum)
+	if !*skipCPU {
+		// CPU baseline (force CPU path via env, because exported API doesn't expose CPU-only entry).
+		prevMode := os.Getenv("LCPLT_GPU")
+		_ = os.Setenv("LCPLT_GPU", "cpu")
+		cpuStart := time.Now()
+		cpuP, cpuQ := randomness.LinearComplexityTestBytes(data, *block)
+		cpuWall := time.Since(cpuStart)
+		_ = os.Setenv("LCPLT_GPU", prevMode)
+		fmt.Printf("CPU: P=%.12g Q=%.12g (wall=%.3fms)\n", cpuP, cpuQ, float64(cpuWall.Microseconds())/1000.0)
+		if compSum > 0 {
+			fmt.Printf("Speedup(sum_ms): %.2fx (CPU wall / sum(h2d+kernel+d2h))\n", (float64(cpuWall.Microseconds())/1000.0)/compSum)
+		}
+	} else {
+		fmt.Printf("CPU: skipped (--skip-cpu)\n")
 	}
 
 	gpuLs, err := readDumpedComplexities(dumpPath)

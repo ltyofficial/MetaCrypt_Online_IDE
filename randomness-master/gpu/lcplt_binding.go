@@ -73,6 +73,12 @@ func packBits(bits []bool) []uint64 {
 }
 
 func packBytes(data []byte, bitLen int) []uint64 {
+	// Use optimized implementation (see pack_fast.go)
+	return packBytesFast(data, bitLen)
+}
+
+// packBytesNaive is the original O(n) implementation, kept for reference/testing
+func packBytesNaive(data []byte, bitLen int) []uint64 {
 	if bitLen == 0 {
 		return nil
 	}

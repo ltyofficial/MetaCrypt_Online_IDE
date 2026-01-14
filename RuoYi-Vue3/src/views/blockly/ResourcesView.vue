@@ -53,7 +53,23 @@
           </div>
           <div class="form-row">
             <label class="label">样本位数 nBits</label>
-            <input class="input" type="number" v-model.number="form.nBits" min="1">
+            <div class="btn-group">
+              <button 
+                class="btn" 
+                :class="{ active: form.nBits === 20000 }" 
+                @click="form.nBits = 20000"
+              >20K</button>
+              <button 
+                class="btn" 
+                :class="{ active: form.nBits === 1000000 }" 
+                @click="form.nBits = 1000000"
+              >1M</button>
+              <button 
+                class="btn" 
+                :class="{ active: form.nBits === 100000000 }" 
+                @click="form.nBits = 100000000"
+              >100M</button>
+            </div>
           </div>
           <div class="form-row">
             <label class="label">序列数 mSeq（一次初始化，不重播种）</label>
@@ -287,4 +303,7 @@ onMounted(fetchProjects)
 .modal-footer { padding:14px 16px; border-top:1px solid var(--el-border-color-lighter); display:flex; gap:8px; justify-content:flex-end; }
 .btn { height:32px; padding:0 12px; border-radius:8px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); color: var(--el-text-color-primary); cursor:pointer; }
 .btn.primary { background: var(--el-color-primary); border:none; color: var(--el-color-white); }
+.btn.active { background: var(--el-color-primary); border-color: var(--el-color-primary); color: var(--el-color-white); }
+.btn-group { display:flex; gap:8px; }
+.btn-group .btn { flex:1; }
 </style>

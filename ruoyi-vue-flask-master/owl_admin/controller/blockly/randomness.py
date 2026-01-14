@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # @Author  : Trae AI
+# @Updated : 云原生架构改造 - 使用 Celery 分布式任务队列
 
 import os
 import json
@@ -26,13 +27,23 @@ from owl_framework.descriptor.log import Log
 from ... import reg
 from ...ext import db
 from ...utils.randomness_utils import _parse_csv_report
+from ...utils.task_routing import route_task, route_randomness_task
 from .randomness_adapters import raw_generate
 from owl_system.mapper.sys_randomness_task import SysRandomnessTaskMapper
 
+# Celery 任务导入 - 必须先导入 celery app 确保配置正确
+from owl_admin.celery_app import celery as celery_app
+from owl_admin.tasks.randomness_tasks import run_randomness_test as celery_run_randomness_test
 
-# 并发执行器
+# ============================================================
+# 云原生架构：使用 Celery 分布式任务队列
+# 支持智能路由：根据任务规模自动选择 GPU/CPU 队列
+# ============================================================
 _EXECUTOR = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
-_JOBS = {}
+_JOBS = {}  # 内存缓存，用于快速查询（Celery 模式下仅作辅助）
+
+# 是否启用 Celery（可通过环境变量控制）
+CELERY_ENABLED = os.environ.get('CELERY_ENABLED', '1').strip().lower() in ('1', 'true', 'yes')
 
 
 def _submit_async(fn, *args, **kwargs):
@@ -341,14 +352,12 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
             })
             return
         n_bits = int(dto.n_bits or 1_000_000)
-        if n_bits <= 20000:
-            n_bits = 20000
-        elif n_bits <= 1_000_000:
-            n_bits = 1_000_000
-        elif n_bits < 100_000_000:
-            n_bits = 1_000_000
-        else:
-            n_bits = 100_000_000
+        # 规范化 n_bits：保留用户输入值，仅设置下限和上限
+        if n_bits < 20000:
+            n_bits = 20000  # 最小 20K bits
+        elif n_bits > 100_000_000:
+            n_bits = 100_000_000  # 最大 100M bits
+        # 其他值保留原样（如 10M bits）
         m_seq = int(dto.m_seq or 1)
         if m_seq < 1:
             m_seq = 1
@@ -497,17 +506,156 @@ def _start_job_adapter(job_id: str, user_id: int, dto: AdapterRunBody):
         })
 
 
+def _start_job_celery(job_id: str, user_id: int, dto: AdapterRunBody):
+    """
+    使用 Celery 分布式任务队列启动随机性测试
+    """
+    try:
+        _ensure_task_table()
+        
+        # 1. 获取项目代码
+        row = _fetch_project(dto.project_id, user_id)
+        if not row:
+            err = json.dumps({
+                'userMessage': '未找到项目或无访问权限',
+                'techCode': 'UNKNOWN',
+                'techStage': 'load_project',
+                'techMessage': 'project not found or no permission',
+                'meta': { 'projectId': dto.project_id }
+            }, ensure_ascii=False)
+            _JOBS[job_id] = { 'status': 'error', 'error': err }
+            _safe_insert_task({
+                'job_id': job_id,
+                'user_id': user_id,
+                'project_id': dto.project_id,
+                'name': '未知项目_第1次测试',
+                'status': 'fail',
+                'started_at': datetime.now(),
+                'sample_bits': dto.n_bits or 1_000_000,
+                'adapter': 'raw',
+                'primitive': dto.primitive,
+                'seed_hex': dto.seed_hex,
+                'n_bits': dto.n_bits or 1_000_000,
+                'm_seq': dto.m_seq or 1,
+                'error': err,
+            })
+            return None
+        
+        py_code = row.get('python_code') or ''
+        algo_type = (row.get('algorithm_type') or 'unknown').lower()
+        metadata = row.get('metadata')
+        proj_name = '未命名项目'
+        try:
+            if isinstance(metadata, str) and metadata:
+                md = json.loads(metadata)
+                n = md.get('name') or md.get('title')
+                if isinstance(n, str) and n.strip():
+                    proj_name = n.strip()
+        except Exception:
+            pass
+        
+        # 任务命名
+        try:
+            count_val = SysRandomnessTaskMapper.count_by_user_project(user_id, dto.project_id)
+            idx = count_val + 1
+        except Exception:
+            idx = 1
+        job_name = f"{proj_name}_第{idx}次测试"
+        
+        # 规范化参数
+        n_bits = int(dto.n_bits or 1_000_000)
+        # 规范化 n_bits：保留用户输入值，仅设置下限和上限
+        if n_bits < 20000:
+            n_bits = 20000  # 最小 20K bits
+        elif n_bits > 100_000_000:
+            n_bits = 100_000_000  # 最大 100M bits
+        # 其他值保留原样（如 10M bits）
+        m_seq = int(dto.m_seq or 1)
+        if m_seq < 1:
+            m_seq = 1
+        
+        # 智能路由：根据任务规模选择队列
+        target_queue, routing_reason = route_randomness_task(n_bits, m_seq)
+        current_app.logger.info(f'Task routing: {routing_reason}')
+        
+        # 写入初始任务记录
+        _safe_insert_task({
+            'job_id': job_id,
+            'user_id': user_id,
+            'project_id': dto.project_id,
+            'name': job_name,
+            'status': 'pending',  # Celery 任务排队中
+            'started_at': datetime.now(),
+            'sample_bits': n_bits,
+            'adapter': 'raw',
+            'primitive': dto.primitive,
+            'seed_hex': dto.seed_hex,
+            'n_bits': n_bits,
+            'm_seq': m_seq,
+            'target_queue': target_queue,  # 记录目标队列
+        })
+        
+        # 提交 Celery 任务 - 使用智能路由选择的队列
+        task = celery_app.send_task(
+            'owl_admin.tasks.randomness_tasks.run_randomness_test',
+            kwargs={
+                'job_id': job_id,
+                'user_id': user_id,
+                'project_id': dto.project_id,
+                'python_code': py_code,
+                'primitive': dto.primitive,
+                'seed_hex': dto.seed_hex,
+                'n_bits': n_bits,
+                'm_seq': m_seq,
+                'job_name': job_name,
+                'algo_type': algo_type,
+            },
+            queue=target_queue  # 智能路由
+        )
+        
+        # 更新任务状态，记录 Celery task ID
+        _safe_update_task(job_id, {
+            'status': 'running',
+        })
+        
+        _JOBS[job_id] = {
+            'status': 'running',
+            'celeryTaskId': task.id,
+            'targetQueue': target_queue,
+            'startedAt': datetime.now().isoformat()
+        }
+        
+        current_app.logger.info(f'Celery task submitted: job_id={job_id}, queue={target_queue}, celery_task_id={task.id}')
+        return task.id
+        
+    except Exception as e:
+        current_app.logger.exception(f'Failed to submit Celery task: {e}')
+        err = json.dumps({
+            'userMessage': '任务提交失败',
+            'techCode': 'CELERY_SUBMIT_ERROR',
+            'techStage': 'submit',
+            'techMessage': str(e),
+            'techStack': traceback.format_exc()[:2048],
+            'meta': {}
+        }, ensure_ascii=False)
+        _JOBS[job_id] = { 'status': 'error', 'error': err }
+        _safe_update_task(job_id, {
+            'status': 'fail',
+            'finished_at': datetime.now(),
+            'error': err,
+        })
+        return None
+
+
 @reg.api.route('/blockly/randomness/start', methods=['POST'])
 @BodyValidator()
 @Log(title='随机性测试(适配器)', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
 @JsonSerializer()
 def blockly_randomness_start(dto: AdapterRunBody) -> AjaxResponse:
     """
-    按标准适配器启动随机性测试任务：
-    - adapter: raw（默认）
-    - primitive: 项目 python_code 中的函数名
-    - seed_hex: 固定十六进制种子（建议前端传入并记录）
-    - n_bits/m_seq: 统一生成流程（一次初始化，不重播种）
+    按标准适配器启动随机性测试任务（云原生版本）：
+    - 优先使用 Celery 分布式任务队列
+    - 可通过 CELERY_ENABLED=0 降级到 ThreadPoolExecutor
     """
     login_user = SecurityUtil.get_login_user()
     user_obj = getattr(login_user, 'user', None) if login_user else None
@@ -516,9 +664,110 @@ def blockly_randomness_start(dto: AdapterRunBody) -> AjaxResponse:
     uid = int(user_obj.user_id)
 
     job_id = uuid.uuid4().hex
-    _JOBS[job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
-    _submit_async(_start_job_adapter, job_id, uid, dto)
-    return _ajax_success('任务已启动', { 'jobId': job_id })
+    
+    if CELERY_ENABLED:
+        # 云原生模式：使用 Celery 分布式任务队列
+        celery_task_id = _start_job_celery(job_id, uid, dto)
+        if celery_task_id:
+            return _ajax_success('任务已提交到队列', {
+                'jobId': job_id,
+                'celeryTaskId': celery_task_id,
+                'mode': 'celery'
+            })
+        else:
+            return AjaxResponse.from_error(msg='任务提交失败')
+    else:
+        # 降级模式：使用 ThreadPoolExecutor
+        _JOBS[job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
+        _submit_async(_start_job_adapter, job_id, uid, dto)
+        return _ajax_success('任务已启动', {
+            'jobId': job_id,
+            'mode': 'threadpool'
+        })
+
+
+# 步骤定义：用于进度显示
+PIPELINE_STAGES = [
+    {'id': 'initializing', 'name': '初始化', 'progress': 0},
+    {'id': 'preparing_seed', 'name': '准备参数', 'progress': 10},
+    {'id': 'generating_samples', 'name': '生成样本', 'progress': 20},
+    {'id': 'writing_samples', 'name': '写入文件', 'progress': 40},
+    {'id': 'running_rddetector', 'name': '执行检测', 'progress': 50},
+    {'id': 'parsing_results', 'name': '解析结果', 'progress': 80},
+    {'id': 'saving_results', 'name': '保存结果', 'progress': 90},
+    {'id': 'completed', 'name': '完成', 'progress': 100},
+]
+
+
+@reg.api.route('/blockly/randomness/progress/<string:jobId>', methods=['GET'])
+@PathValidator()
+@JsonSerializer()
+def blockly_randomness_progress(jobId: str) -> AjaxResponse:
+    """获取任务实时进度，包括当前步骤和各步骤耗时"""
+    from celery.result import AsyncResult
+    
+    try:
+        _ensure_task_table()
+        
+        # 1. 先从数据库获取基础信息（n_bits, m_seq 在任务创建时就写入了）
+        task = SysRandomnessTaskMapper.select_by_job_id(jobId)
+        if not task:
+            return AjaxResponse.from_error(msg='未找到任务')
+        
+        base_info = {
+            'jobId': jobId,
+            'nBits': task.n_bits,
+            'mSeq': task.m_seq,
+            'status': task.status,
+            'targetQueue': task.target_queue,
+            'stages': PIPELINE_STAGES,
+        }
+        
+        # 2. 如果任务已完成，从 result_json 获取 pipelineTimings
+        if task.status in ('success', 'fail'):
+            timings = {}
+            current_stage = 'completed' if task.status == 'success' else 'error'
+            if task.result_json:
+                try:
+                    result = json.loads(task.result_json)
+                    timings = result.get('pipelineTimings', {})
+                except:
+                    pass
+            return _ajax_success('查询成功', {
+                **base_info,
+                'currentStage': current_stage,
+                'progress': 100 if task.status == 'success' else 0,
+                'timings': timings,
+            })
+        
+        # 3. 任务运行中，尝试从 Celery 获取实时进度
+        if CELERY_ENABLED:
+            try:
+                # 查找 Celery 任务 ID（可能存储在内存缓存或数据库）
+                celery_task_id = _JOBS.get(jobId, {}).get('celeryTaskId')
+                if celery_task_id:
+                    result = AsyncResult(celery_task_id, app=celery_app)
+                    if result.state == 'STARTED' and result.info:
+                        meta = result.info
+                        return _ajax_success('查询成功', {
+                            **base_info,
+                            'currentStage': meta.get('stage', 'initializing'),
+                            'progress': meta.get('progress', 0),
+                            'timings': meta.get('timings', {}),
+                        })
+            except Exception as e:
+                current_app.logger.warning(f'Failed to get Celery task state: {e}')
+        
+        # 4. 默认返回运行中状态
+        return _ajax_success('查询成功', {
+            **base_info,
+            'currentStage': 'running',
+            'progress': 0,
+            'timings': {},
+        })
+        
+    except Exception as e:
+        return AjaxResponse.from_error(msg=f'查询进度失败: {e}')
 
 
 @reg.api.route('/blockly/randomness/status/<string:jobId>', methods=['GET'])
@@ -710,6 +959,236 @@ def blockly_randomness_delete(jobId: str) -> AjaxResponse:
         return _ajax_success('删除成功', { 'deleted': deleted })
     except Exception as e:
         return AjaxResponse.from_error(msg=f'删除失败: {e}')
+
+
+# ============================================================
+# 可复现性 API：复现历史任务
+# ============================================================
+
+class ReproduceBody(VoModel):
+    """复现任务请求体"""
+    job_id: Annotated[str, Field(description='要复现的原任务ID')]
+    override_seed: Annotated[Optional[str], Field(default=None, description='覆盖种子（null表示使用原始值）')]
+    override_n_bits: Annotated[Optional[int], Field(default=None, description='覆盖位数（null表示使用原始值）')]
+    force_cpu: Annotated[Optional[bool], Field(default=False, description='强制CPU执行以对比')]
+
+
+@reg.api.route('/blockly/randomness/reproduce', methods=['POST'])
+@BodyValidator()
+@Log(title='复现随机性测试任务', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
+@JsonSerializer()
+def blockly_randomness_reproduce(dto: ReproduceBody) -> AjaxResponse:
+    """
+    复现历史任务：读取原任务参数并重新执行
+    
+    Args:
+        dto: 复现请求体，包含原任务ID及可选覆盖参数
+    
+    Returns:
+        新任务ID及复现对比信息
+    """
+    jobId = dto.job_id
+    login_user = SecurityUtil.get_login_user()
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
+    
+    try:
+        _ensure_task_table()
+        _ensure_reproducibility_columns()
+        
+        # 1. 读取原任务
+        original_task = SysRandomnessTaskMapper.select_by_job_id(jobId)
+        if not original_task:
+            return AjaxResponse.from_error(msg='未找到原任务')
+        
+        # 验证权限（只能复现自己的任务）
+        if int(original_task.user_id) != uid:
+            return AjaxResponse.from_error(msg='无权限复现该任务')
+        
+        # 检查原任务状态
+        if original_task.status != 'success':
+            return AjaxResponse.from_error(msg='只能复现成功的任务')
+        
+        # 2. 提取原任务参数
+        project_id = original_task.project_id
+        primitive = original_task.primitive
+        seed_hex = original_task.seed_hex
+        n_bits = original_task.n_bits
+        m_seq = original_task.m_seq
+        
+        # 应用覆盖参数
+        if dto:
+            if dto.override_seed is not None:
+                seed_hex = dto.override_seed
+            if dto.override_n_bits is not None:
+                n_bits = dto.override_n_bits
+        
+        # 3. 创建新任务
+        new_job_id = uuid.uuid4().hex
+        
+        # 构建 AdapterRunBody
+        reproduce_dto = AdapterRunBody(
+            project_id=project_id,
+            primitive=primitive,
+            seed_hex=seed_hex,
+            n_bits=n_bits,
+            m_seq=m_seq
+        )
+        
+        # 4. 提交任务
+        if CELERY_ENABLED:
+            celery_task_id = _start_job_celery(new_job_id, uid, reproduce_dto)
+            if not celery_task_id:
+                return AjaxResponse.from_error(msg='复现任务提交失败')
+        else:
+            _JOBS[new_job_id] = { 'status': 'running', 'startedAt': datetime.now().isoformat() }
+            _submit_async(_start_job_adapter, new_job_id, uid, reproduce_dto)
+        
+        # 5. 更新新任务的 reproduced_from 字段
+        _safe_update_task(new_job_id, {
+            'reproduced_from': jobId,
+        })
+        
+        # 6. 更新原任务的 reproduce_count
+        try:
+            db.session.execute(
+                text('UPDATE sys_randomness_task SET reproduce_count = COALESCE(reproduce_count, 0) + 1 WHERE job_id = :job_id'),
+                {'job_id': jobId}
+            )
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+        
+        return _ajax_success('复现任务已提交', {
+            'newJobId': new_job_id,
+            'originalJobId': jobId,
+            'params': {
+                'projectId': project_id,
+                'primitive': primitive,
+                'seedHex': seed_hex,
+                'nBits': n_bits,
+                'mSeq': m_seq,
+            },
+            'mode': 'celery' if CELERY_ENABLED else 'threadpool'
+        })
+        
+    except Exception as e:
+        current_app.logger.exception(f'Reproduce task failed: {e}')
+        return AjaxResponse.from_error(msg=f'复现失败: {e}')
+
+
+@reg.api.route('/blockly/randomness/compare/<string:jobId1>/<string:jobId2>', methods=['GET'])
+@PathValidator()
+@Log(title='对比随机性测试结果', business_type=BusinessType.OTHER, is_save_request_data=True, is_save_response_data=True)
+@JsonSerializer()
+def blockly_randomness_compare(jobId1: str, jobId2: str) -> AjaxResponse:
+    """
+    对比两个任务的测试结果
+    
+    用于验证复现一致性：比较 P-value、执行路径等
+    """
+    login_user = SecurityUtil.get_login_user()
+    user_obj = getattr(login_user, 'user', None) if login_user else None
+    if user_obj is None or getattr(user_obj, 'user_id', None) is None:
+        return AjaxResponse.from_error(msg='未登录或会话已失效')
+    uid = int(user_obj.user_id)
+    
+    try:
+        _ensure_task_table()
+        
+        task1 = SysRandomnessTaskMapper.select_by_job_id(jobId1)
+        task2 = SysRandomnessTaskMapper.select_by_job_id(jobId2)
+        
+        if not task1 or not task2:
+            return AjaxResponse.from_error(msg='未找到任务')
+        
+        # 验证权限
+        if int(task1.user_id) != uid or int(task2.user_id) != uid:
+            return AjaxResponse.from_error(msg='无权限查看该任务')
+        
+        # 解析结果 JSON
+        result1 = json.loads(task1.result_json) if task1.result_json else {}
+        result2 = json.loads(task2.result_json) if task2.result_json else {}
+        
+        # 提取 P-values
+        tests1 = result1.get('tests', [])
+        tests2 = result2.get('tests', [])
+        
+        p_values_match = True
+        p_value_diffs = []
+        
+        for t1, t2 in zip(tests1, tests2):
+            p1 = t1.get('p')
+            p2 = t2.get('p')
+            if p1 is not None and p2 is not None:
+                diff = abs(p1 - p2)
+                p_value_diffs.append({
+                    'name': t1.get('name'),
+                    'p1': p1,
+                    'p2': p2,
+                    'diff': diff
+                })
+                if diff > 1e-9:
+                    p_values_match = False
+        
+        # 对比环境信息
+        env1 = json.loads(task1.env_json) if hasattr(task1, 'env_json') and task1.env_json else {}
+        env2 = json.loads(task2.env_json) if hasattr(task2, 'env_json') and task2.env_json else {}
+        
+        env_diffs = []
+        if env1 and env2:
+            # 比较关键环境字段
+            for key in ['cuda.version', 'gpu.name', 'runtime.go_version']:
+                v1 = _get_nested(env1, key)
+                v2 = _get_nested(env2, key)
+                if v1 != v2:
+                    env_diffs.append(f'{key}: {v1} -> {v2}')
+        
+        return _ajax_success('对比完成', {
+            'pValueMatch': p_values_match,
+            'pValueDiffs': p_value_diffs,
+            'maxPValueDiff': max((d['diff'] for d in p_value_diffs), default=0),
+            'envMatch': len(env_diffs) == 0,
+            'envDiffs': env_diffs,
+            'inputHash1': getattr(task1, 'input_hash', None),
+            'inputHash2': getattr(task2, 'input_hash', None),
+            'inputHashMatch': getattr(task1, 'input_hash', None) == getattr(task2, 'input_hash', None),
+        })
+        
+    except Exception as e:
+        current_app.logger.exception(f'Compare tasks failed: {e}')
+        return AjaxResponse.from_error(msg=f'对比失败: {e}')
+
+
+def _get_nested(d: dict, key: str):
+    """获取嵌套字典值，key 格式如 'a.b.c'"""
+    keys = key.split('.')
+    for k in keys:
+        if isinstance(d, dict):
+            d = d.get(k)
+        else:
+            return None
+    return d
+
+
+def _ensure_reproducibility_columns():
+    """确保可复现性相关列存在"""
+    alter_statements = [
+        'ALTER TABLE sys_randomness_task ADD COLUMN env_json LONGTEXT NULL',
+        'ALTER TABLE sys_randomness_task ADD COLUMN input_hash VARCHAR(64) NULL',
+        'ALTER TABLE sys_randomness_task ADD COLUMN reproduced_from VARCHAR(64) NULL',
+        'ALTER TABLE sys_randomness_task ADD COLUMN reproduce_count INT DEFAULT 0',
+        'ALTER TABLE sys_randomness_task ADD COLUMN exec_path VARCHAR(32) NULL',
+    ]
+    for stmt in alter_statements:
+        try:
+            db.session.execute(text(stmt))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
 
 # 兼容携带 /api 前缀的路由配置
 @reg.api.route('/api/blockly/randomness/delete/<string:jobId>', methods=['DELETE', 'POST'])

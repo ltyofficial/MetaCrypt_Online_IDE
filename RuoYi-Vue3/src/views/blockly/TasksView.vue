@@ -40,14 +40,104 @@
             <button class="btn" @click="closeDialog">关闭</button>
           </div>
           <div class="dialog-body">
-            <div class="summary-row">
+            <!-- 任务基础信息卡片 -->
+            <div class="task-info-card">
+              <div class="info-row">
+                <div class="info-item">
+                  <span class="info-label">位数</span>
+                  <span class="info-value">{{ formatBits(progressData?.nBits || result?.nBits) }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">序列数</span>
+                  <span class="info-value">{{ progressData?.mSeq || result?.mSeq || '-' }}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">目标队列</span>
+                  <span class="info-value queue-badge" :class="queueBadgeClass">{{ queueDisplayName }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 实时进度面板（仅未完成任务显示） -->
+            <div v-if="statusText === '未完成'" class="progress-panel">
+              <div class="progress-header">
+                <span class="progress-title">执行进度</span>
+                <span class="progress-percent">{{ progressData?.progress || 0 }}%</span>
+              </div>
+              <div class="progress-bar-container">
+                <div class="progress-bar" :style="{ width: (progressData?.progress || 0) + '%' }"></div>
+              </div>
+              <div class="pipeline-stages">
+                <div 
+                  v-for="stage in pipelineStages" 
+                  :key="stage.id" 
+                  class="stage-item"
+                  :class="{ 
+                    'completed': isStageCompleted(stage.id),
+                    'current': isCurrentStage(stage.id),
+                    'pending': !isStageCompleted(stage.id) && !isCurrentStage(stage.id)
+                  }"
+                >
+                  <div class="stage-icon">
+                    <span v-if="isStageCompleted(stage.id)">✓</span>
+                    <span v-else-if="isCurrentStage(stage.id)" class="spinner"></span>
+                    <span v-else>○</span>
+                  </div>
+                  <div class="stage-info">
+                    <span class="stage-name">{{ stage.name }}</span>
+                    <span v-if="getStageTime(stage.id)" class="stage-time">{{ getStageTime(stage.id) }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 已完成任务：显示摘要和耗时 -->
+            <div v-else class="summary-row">
               <div class="sum"><span>状态</span><span class="status-chip" :class="statusClass">{{ statusText }}</span></div>
               <div class="sum"><span>总体通过</span><b :class="result?.summary?.pass ? 'pass' : 'fail'">{{ result?.summary?.pass ? '是' : '否' }}</b></div>
               <div class="sum"><span>通过率</span><b>{{ passRateText }}</b></div>
             </div>
             
+            <!-- 完成后的流水线耗时详情 -->
+            <div v-if="statusText !== '未完成' && hasPipelineTimings" class="pipeline-timings-card">
+              <div class="timings-header">
+                <span class="timings-title">⏱️ 全流程耗时</span>
+                <span class="total-time">{{ formatMs(pipelineTimings.total_task_ms) }}</span>
+              </div>
+              <div class="timings-grid">
+                <div class="timing-row" v-if="pipelineTimings.generate_samples_ms">
+                  <span class="timing-name">生成样本</span>
+                  <span class="timing-bar-container">
+                    <span class="timing-bar" :style="{ width: getTimingPercent('generate_samples_ms') + '%' }"></span>
+                  </span>
+                  <span class="timing-value">{{ formatMs(pipelineTimings.generate_samples_ms) }}</span>
+                </div>
+                <div class="timing-row" v-if="pipelineTimings.rddetector_ms">
+                  <span class="timing-name">执行检测</span>
+                  <span class="timing-bar-container">
+                    <span class="timing-bar rddetector" :style="{ width: getTimingPercent('rddetector_ms') + '%' }"></span>
+                  </span>
+                  <span class="timing-value">{{ formatMs(pipelineTimings.rddetector_ms) }}</span>
+                </div>
+                <div class="timing-row" v-if="pipelineTimings.write_files_ms">
+                  <span class="timing-name">写入文件</span>
+                  <span class="timing-bar-container">
+                    <span class="timing-bar" :style="{ width: getTimingPercent('write_files_ms') + '%' }"></span>
+                  </span>
+                  <span class="timing-value">{{ formatMs(pipelineTimings.write_files_ms) }}</span>
+                </div>
+                <div class="timing-row" v-if="pipelineTimings.parse_results_ms">
+                  <span class="timing-name">解析结果</span>
+                  <span class="timing-bar-container">
+                    <span class="timing-bar" :style="{ width: getTimingPercent('parse_results_ms') + '%' }"></span>
+                  </span>
+                  <span class="timing-value">{{ formatMs(pipelineTimings.parse_results_ms) }}</span>
+                </div>
+              </div>
+            </div>
+
             <!-- GPU 计算信息卡片 -->
-            <div v-if="methodText !== '-' || timingsText" class="gpu-card">
+            <div v-if="statusText !== '未完成' && (methodText !== '-' || timingsText)" class="gpu-card">
               <div class="gpu-card-header">
                 <div class="gpu-icon">⚡</div>
                 <div class="gpu-title">计算引擎</div>
@@ -90,11 +180,6 @@
               </div>
             </div>
 
-            <div class="meta">
-              <div><span>位数</span><b>{{ formatBits(result?.nBits) }}</b></div>
-              <div><span>序列数</span><b>{{ result?.mSeq ?? '-' }}</b></div>
-              <div v-if="metaErrorVisible"><span>失败原因</span><b :title="currentError">{{ formatError(currentError) }}</b></div>
-            </div>
             <div v-if="chartVisible" class="chart-panel">
               <div class="section-title">测试结果</div>
               <div ref="chartRef" class="chart"></div>
@@ -157,7 +242,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { getRandomnessStatus, getRandomnessResult, getRandomnessTasks, deleteRandomnessTask } from '@/api/blockly/randomness'
+import { getRandomnessStatus, getRandomnessResult, getRandomnessTasks, deleteRandomnessTask, getRandomnessProgress } from '@/api/blockly/randomness'
 import * as echarts from 'echarts'
 
 const selectedTab = ref('randomness')
@@ -167,6 +252,7 @@ const status = ref('')
 const result = ref(null)
 const tasks = ref([])
 let timer = null
+let progressTimer = null  // 进度轮询定时器
 const showDialog = ref(false)
 const jobStartedAt = ref(localStorage.getItem('randomness-job-started-at') || '')
 const currentError = ref('')
@@ -185,6 +271,125 @@ const failedTests = computed(() => {
   const alpha = (r.summary && r.summary.alpha) || 0.01
   return r.tests.filter(x => typeof x.p === 'number' && x.p < alpha)
 })
+
+// ==================== 进度相关状态 ====================
+const progressData = ref(null)
+const pipelineStages = [
+  { id: 'initializing', name: '初始化', progress: 0 },
+  { id: 'preparing_seed', name: '准备参数', progress: 10 },
+  { id: 'generating_samples', name: '生成样本', progress: 20 },
+  { id: 'writing_samples', name: '写入文件', progress: 40 },
+  { id: 'running_rddetector', name: '执行检测', progress: 50 },
+  { id: 'parsing_results', name: '解析结果', progress: 80 },
+  { id: 'saving_results', name: '保存结果', progress: 90 },
+  { id: 'completed', name: '完成', progress: 100 },
+]
+
+// 队列显示名称
+const queueDisplayName = computed(() => {
+  const q = progressData.value?.targetQueue || result.value?.targetQueue
+  const map = {
+    'gpu_high': 'GPU 高优先级',
+    'gpu_low': 'GPU 低优先级',
+    'cpu_high': 'CPU 高优先级',
+    'cpu_default': 'CPU 默认',
+  }
+  return map[q] || q || '-'
+})
+
+const queueBadgeClass = computed(() => {
+  const q = progressData.value?.targetQueue || result.value?.targetQueue
+  if (q?.startsWith('gpu')) return 'queue-gpu'
+  if (q?.startsWith('cpu')) return 'queue-cpu'
+  return ''
+})
+
+// 判断步骤状态
+function isStageCompleted(stageId) {
+  const currentStage = progressData.value?.currentStage
+  if (!currentStage) return false
+  const currentIdx = pipelineStages.findIndex(s => s.id === currentStage)
+  const stageIdx = pipelineStages.findIndex(s => s.id === stageId)
+  return stageIdx < currentIdx
+}
+
+function isCurrentStage(stageId) {
+  return progressData.value?.currentStage === stageId
+}
+
+function getStageTime(stageId) {
+  const timings = progressData.value?.timings || result.value?.pipelineTimings || {}
+  const keyMap = {
+    'initializing': 'parse_code_ms',
+    'preparing_seed': 'prepare_seed_ms',
+    'generating_samples': 'generate_samples_ms',
+    'writing_samples': 'write_files_ms',
+    'running_rddetector': 'rddetector_ms',
+    'parsing_results': 'parse_results_ms',
+  }
+  const key = keyMap[stageId]
+  if (key && timings[key] !== undefined) {
+    return formatMs(timings[key])
+  }
+  return null
+}
+
+// pipelineTimings
+const pipelineTimings = computed(() => {
+  return result.value?.pipelineTimings || progressData.value?.timings || {}
+})
+
+const hasPipelineTimings = computed(() => {
+  const t = pipelineTimings.value
+  return t && (t.generate_samples_ms || t.rddetector_ms || t.total_task_ms)
+})
+
+function getTimingPercent(key) {
+  const t = pipelineTimings.value
+  const total = t.total_task_ms || 1
+  const val = t[key] || 0
+  return Math.min(100, (val / total) * 100)
+}
+
+function formatMs(ms) {
+  if (ms === null || ms === undefined) return '-'
+  if (ms >= 60000) return (ms / 60000).toFixed(1) + ' 分钟'
+  if (ms >= 1000) return (ms / 1000).toFixed(1) + ' 秒'
+  return ms.toFixed(0) + ' ms'
+}
+
+// 进度轮询
+async function fetchProgress() {
+  if (!jobId.value || statusText.value !== '未完成') return
+  try {
+    const resp = await getRandomnessProgress(jobId.value)
+    if (resp && resp.code === 200 && resp.data) {
+      progressData.value = resp.data
+      // 如果任务完成，停止轮询并刷新结果
+      if (resp.data.status === 'success' || resp.data.status === 'fail') {
+        stopProgressPolling()
+        await tick()
+        mergeCurrentTask()
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to fetch progress:', e)
+  }
+}
+
+function startProgressPolling() {
+  stopProgressPolling()
+  fetchProgress()
+  progressTimer = setInterval(fetchProgress, 2000)  // 每2秒轮询一次
+}
+
+function stopProgressPolling() {
+  if (progressTimer) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+}
+
 // 回收站与删除功能移除
 
 const statusText = computed(() => {
@@ -413,6 +618,7 @@ async function viewResult(jid) {
   jobId.value = jid
   localStorage.setItem('randomness-job-id', jid)
   result.value = null
+  progressData.value = null
   await tick()
   mergeCurrentTask()
   const t = tasks.value.find(x => x.jobId === jid)
@@ -422,8 +628,27 @@ async function viewResult(jid) {
     else if (t.rawStatus === 'success') status.value = 'done'
   }
   showDialog.value = true
+  
+  // 如果任务未完成，启动进度轮询
+  if (t && t.rawStatus === 'running') {
+    startProgressPolling()
+  } else {
+    // 已完成任务，获取一次进度数据用于显示耗时
+    fetchProgress()
+  }
+  
   await nextTick()
   if (chartVisible.value) renderChart()
+}
+
+function closeDialog() {
+  showDialog.value = false
+  stopProgressPolling()  // 关闭弹窗时停止轮询
+  if (chartInst) { 
+    window.removeEventListener('resize', resizeChart)
+    chartInst.dispose()
+    chartInst = null 
+  }
 }
 
 async function refresh() {
@@ -522,13 +747,7 @@ async function removeTask(jid) {
 
 // 删除与回收站逻辑已移除
 
-function closeDialog() { 
-  showDialog.value = false 
-  if (chartInst) { 
-    window.removeEventListener('resize', resizeChart)
-    chartInst.dispose(); chartInst = null 
-  }
-}
+// closeDialog 已在上方定义，此处移除重复定义
 
 onMounted(async () => {
   await Promise.all([tick(), loadTasks()])
@@ -803,5 +1022,265 @@ watch([showDialog, result], async ([sd, res]) => {
 .ph-desc { color: var(--el-text-color-secondary); }
 @media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } .summary-row { grid-template-columns: repeat(3, 1fr); } .header-right { flex-wrap:wrap; } }
+
+/* ========== 任务进度面板样式 ========== */
+
+/* 任务信息卡片 */
+.task-info-card {
+  background: var(--el-fill-color-light);
+  border-radius: 12px;
+  padding: 16px 20px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.info-row {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.info-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.info-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.info-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* 队列徽章 */
+.queue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.queue-gpu {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #fff;
+}
+.queue-cpu {
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  color: #fff;
+}
+
+/* 进度面板 */
+.progress-panel {
+  background: var(--el-fill-color-light);
+  border-radius: 12px;
+  padding: 20px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.progress-header h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.progress-percent {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--el-color-primary);
+  font-family: ui-monospace, monospace;
+}
+
+/* 进度条 */
+.progress-bar-container {
+  height: 8px;
+  background: var(--el-fill-color-darker);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+.progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, var(--el-color-primary) 0%, var(--el-color-primary-light-3) 100%);
+  border-radius: 4px;
+  transition: width 0.5s ease;
+}
+
+/* 流水线阶段 */
+.pipeline-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.stage-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-lighter);
+  transition: all 0.2s ease;
+}
+.stage-item.completed {
+  background: var(--el-color-success-light-9);
+  border-color: var(--el-color-success-light-5);
+}
+.stage-item.current {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.15);
+}
+.stage-item.pending {
+  opacity: 0.6;
+}
+
+/* 阶段图标 */
+.stage-icon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.stage-item.completed .stage-icon {
+  background: var(--el-color-success);
+  color: #fff;
+}
+.stage-item.current .stage-icon {
+  background: var(--el-color-primary);
+  color: #fff;
+}
+.stage-item.pending .stage-icon {
+  background: var(--el-fill-color-darker);
+  color: var(--el-text-color-secondary);
+}
+
+/* 阶段信息 */
+.stage-info {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.stage-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+}
+.stage-time {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-color-success);
+  font-family: ui-monospace, monospace;
+}
+
+/* 旋转加载动画 */
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 流水线耗时卡片 */
+.pipeline-timings-card {
+  background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 100%);
+  border-radius: 14px;
+  padding: 20px;
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(30,58,95,0.25);
+}
+.timings-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.timings-header h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.timings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.timing-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.timing-row .timing-label {
+  width: 120px;
+  font-size: 13px;
+  color: rgba(255,255,255,0.8);
+  flex-shrink: 0;
+}
+.timing-row .timing-bar {
+  flex: 1;
+  height: 20px;
+  background: rgba(255,255,255,0.15);
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+}
+.timing-row .timing-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+.timing-row .timing-ms {
+  width: 80px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: ui-monospace, monospace;
+  color: rgba(255,255,255,0.9);
+  flex-shrink: 0;
+}
+
+/* 等待提示 */
+.waiting-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  text-align: center;
+}
+.waiting-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+  opacity: 0.8;
+}
+.waiting-hint h3 {
+  margin: 0 0 8px 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.waiting-hint p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--el-text-color-secondary);
+}
 </style>
  

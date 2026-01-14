@@ -276,6 +276,7 @@ class SysRandomnessTaskPo(db.Model):
     __tablename__ = 'sys_randomness_task'
     __table_args__ = (
         Index('idx_user_project', 'user_id', 'project_id'),
+        Index('idx_reproduced_from', 'reproduced_from'),
         {'comment': '随机性测试任务表'}
     )
 
@@ -303,3 +304,12 @@ class SysRandomnessTaskPo(db.Model):
     lcplt_h2d_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT H2D(ms)')
     lcplt_kernel_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT Kernel(ms)')
     lcplt_d2h_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT D2H(ms)')
+    # 可复现性扩展字段
+    env_json: Mapped[Optional[str]] = mapped_column(LONGTEXT, comment='执行环境信息(JSON)')
+    input_hash: Mapped[Optional[str]] = mapped_column(String(64), comment='输入数据SHA256哈希')
+    reproduced_from: Mapped[Optional[str]] = mapped_column(String(64), comment='复现来源任务ID')
+    reproduce_count: Mapped[Optional[int]] = mapped_column(INTEGER, server_default=text("'0'"), comment='被复现次数')
+    exec_path: Mapped[Optional[str]] = mapped_column(String(32), comment='执行路径(lcplt-gpu/lcplt-cpu)')
+    # 分布式计算扩展字段
+    target_queue: Mapped[Optional[str]] = mapped_column(String(32), comment='目标队列(gpu_high/gpu_low/cpu_high/cpu_default)')
+    worker_node: Mapped[Optional[str]] = mapped_column(String(64), comment='执行Worker节点标识')

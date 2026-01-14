@@ -17,6 +17,14 @@ export function getRandomnessStatus(jobId) {
   })
 }
 
+// 获取任务实时进度（包括当前步骤、各步骤耗时、位数和序列数）
+export function getRandomnessProgress(jobId) {
+  return request({
+    url: `/blockly/randomness/progress/${jobId}`,
+    method: 'get'
+  })
+}
+
 // 获取任务结果
 export function getRandomnessResult(jobId) {
   return request({
