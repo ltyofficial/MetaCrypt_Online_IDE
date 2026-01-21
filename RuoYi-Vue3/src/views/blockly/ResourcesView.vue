@@ -75,6 +75,22 @@
             <label class="label">序列数 mSeq（一次初始化，不重播种）</label>
             <input class="input" type="number" v-model.number="form.mSeq" min="1">
           </div>
+          <div class="form-row">
+            <label class="label">样本生成 GPU 加速</label>
+            <div class="btn-group">
+              <button 
+                class="btn" 
+                :class="{ active: form.useGpu === true }" 
+                @click="form.useGpu = true"
+              >🚀 启用</button>
+              <button 
+                class="btn" 
+                :class="{ active: form.useGpu === false }" 
+                @click="form.useGpu = false"
+              >CPU</button>
+            </div>
+            <div class="hint" style="margin-top:4px">仅加速样本生成阶段（MCL CUDA Compiler），随机性检测本身已内置 CUDA 加速</div>
+          </div>
           <div class="error" v-if="modalError">{{ modalError }}</div>
           <div class="hint" v-if="modalLoading">正在加载项目信息...</div>
         </div>
@@ -106,7 +122,7 @@ const modalLoading = ref(false)
 const modalError = ref('')
 const selectedProjectId = ref('')
 const algorithmType = ref('unknown')
-const form = ref({ seedHex: '', nBits: 1000000, mSeq: 10 })
+const form = ref({ seedHex: '', nBits: 1000000, mSeq: 10, useGpu: true })
 
 function languageLabel(lang) {
   if (lang === 'python') return 'Python'
@@ -239,7 +255,8 @@ async function submitRandomness() {
       primitive: 'primitive',
       seedHex: f.seedHex ? f.seedHex.trim() : undefined,
       nBits: +f.nBits,
-      mSeq: +f.mSeq
+      mSeq: +f.mSeq,
+      useGpu: f.useGpu === true
     }
     const res = await startRandomnessAdapter(payload)
     if (res && res.code === 200) {

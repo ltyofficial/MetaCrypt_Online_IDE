@@ -1,216 +1,152 @@
 # -*- coding: utf-8 -*-
 """
-MCL CUDA ±àÒëÆ÷
+MCL AST åˆ° CUDA ç¼–è¯‘å™¨
 
-½« MCL AST ±àÒëÎª CUDA ´úÂë¡£
-ÕâÊÇ MCL CUDA ±àÒëÆ÷µÄºËĞÄ¡£
+è¿™æ˜¯ MCL ç¼–è¯‘å™¨çš„æ ¸å¿ƒæ¨¡å—ï¼Œè´Ÿè´£å°† MCL AST ç¼–è¯‘ä¸ºå¯æ‰§è¡Œçš„ CUDA ä»£ç ã€‚
 
-±àÒëÁ÷³Ì£º
-1. ½âÎö Python ´úÂë ¡ú MCL AST
-2. ·ÖÎöÒÀÀµµÄ²Ù×÷
-3. Éú³É CUDA device º¯Êı
-4. Éú³É CTR Ä£Ê½²¢ĞĞÄÚºË
+ç¼–è¯‘æµç¨‹:
+1. æ¥æ”¶ MCL AST (MCLProgram)
+2. ä½¿ç”¨ NumbaCodeGenerator ç”Ÿæˆ Numba Python ä»£ç 
+3. ä½¿ç”¨ exec() åŠ¨æ€ç¼–è¯‘ä¸º CUDA å†…æ ¸
 
-Êä³ö£º
-- CUDA Ô´´úÂë×Ö·û´®£¨¿ÉÓÃ Numba ±àÒë£©
-- »òÔ¤±àÒëµÄ Numba CUDA ÄÚºË
+è®¾è®¡åŸåˆ™:
+- æ— é¢„å®šä¹‰å†…æ ¸ï¼šæ‰€æœ‰å†…æ ¸éƒ½ä»ç”¨æˆ· AST åŠ¨æ€ç”Ÿæˆ
+- æ”¯æŒä»»æ„ç”¨æˆ·ç®—æ³•
+- CTR æ¨¡å¼å¹¶è¡ŒåŒ–
 """
 
-from typing import List, Set, Dict, Optional, Callable
-import hashlib
+from typing import Optional, Dict, List, Callable, Tuple
 
 from .ast_nodes import (
-    MCLNode, MCLValue, MCLBinaryOp, MCLUnaryOp, MCLTernaryOp,
-    MCLAssignment, MCLSboxLookup, MCLForLoop, MCLIfStmt,
-    MCLFunctionDef, MCLFunctionCall, MCLReturn, MCLArrayAccess,
-    MCLArrayDef, MCLProgram, MCLOpType, OP_TO_CUDA_FUNC,
-    CUDA_FUNC_TO_PRIMITIVE
+    MCLProgram, MCLFunctionDef, MCLNode, MCLValue,
+    MCLBinaryOp, MCLUnaryOp, MCLAssignment, MCLForLoop,
+    MCLIfStmt, MCLReturn, MCLOpType, MCLSboxLookup,
+    MCLFunctionCall, MCLArrayAccess
 )
-from .parser import parse_python_to_mcl
-from .primitives import get_primitives_for_ops, MCL_CUDA_PRIMITIVES
+from .mcl_pseudo_parser import parse_mcl_pseudo
 
 
-class MCLCudaCodeGenerator:
-    """MCL AST ¡ú CUDA ´úÂëÉú³ÉÆ÷"""
+class CompilationError(Exception):
+    """ç¼–è¯‘é”™è¯¯å¼‚å¸¸"""
+    pass
+
+
+class MCLCudaCompiler:
+    """
+    MCL CUDA ç¼–è¯‘å™¨
     
-    def __init__(self):
-        self.indent_level = 0
-        self.indent_str = "    "
-        self.used_ops: Set[str] = set()
-        self.local_vars: Set[str] = set()
+    å°† MCL AST ç¼–è¯‘ä¸º Numba CUDA å†…æ ¸ã€‚
+    ä¸åŒ…å«ä»»ä½•é¢„å®šä¹‰å†…æ ¸ï¼Œæ‰€æœ‰ä»£ç éƒ½ä» AST åŠ¨æ€ç”Ÿæˆã€‚
+    """
     
-    def generate(self, program: MCLProgram) -> str:
-        """Éú³ÉÍêÕûµÄ CUDA ´úÂë"""
-        self.used_ops.clear()
+    def __init__(self, block_size: int = 256, debug: bool = False):
+        """
+        åˆå§‹åŒ–ç¼–è¯‘å™¨
         
-        # Ê×ÏÈ±éÀúÊÕ¼¯Ê¹ÓÃµÄ²Ù×÷
-        for func in program.functions:
-            self._collect_ops(func)
+        å‚æ•°:
+            block_size: CUDA çº¿ç¨‹å—å¤§å°
+            debug: æ˜¯å¦å¯ç”¨è°ƒè¯•æ¨¡å¼
+        """
+        self.block_size = block_size
+        self.debug = debug
+        self._indent_level = 0
+    
+    def compile(self, program: MCLProgram) -> Tuple[str, str]:
+        """
+        ç¼–è¯‘ MCL ç¨‹åº
         
-        # Éú³É´úÂë
+        å‚æ•°:
+            program: MCL AST ç¨‹åº
+            
+        è¿”å›:
+            (è®¾å¤‡å‡½æ•°ä»£ç , ä¸»å‡½æ•°å)
+        """
         code_parts = []
+        main_func_name = program.main_function or 'generate'
         
-        # 1. Í·ÎÄ¼şºÍ»ù±¾²Ù×÷
-        code_parts.append(get_primitives_for_ops(self.used_ops))
-        
-        # 2. Êı×é¶¨Òå£¨SºĞµÈ£©
-        for array in program.arrays:
-            code_parts.append(self._generate_array_def(array))
-        
-        # 3. º¯Êı¶¨Òå
+        # ç”Ÿæˆè®¾å¤‡å‡½æ•°
         for func in program.functions:
-            code_parts.append(self._generate_function(func))
+            func_code = self._compile_function(func)
+            code_parts.append(func_code)
         
-        return "\n".join(code_parts)
+        return '\n\n'.join(code_parts), main_func_name
     
-    def _collect_ops(self, node: MCLNode) -> None:
-        """ÊÕ¼¯Ê¹ÓÃµÄ²Ù×÷"""
-        if isinstance(node, MCLBinaryOp):
-            cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-            if cuda_func:
-                prim = CUDA_FUNC_TO_PRIMITIVE.get(cuda_func)
-                if prim:
-                    self.used_ops.add(prim)
-            self._collect_ops(node.left)
-            self._collect_ops(node.right)
-        elif isinstance(node, MCLUnaryOp):
-            cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-            if cuda_func:
-                prim = CUDA_FUNC_TO_PRIMITIVE.get(cuda_func)
-                if prim:
-                    self.used_ops.add(prim)
-            self._collect_ops(node.operand)
-        elif isinstance(node, MCLTernaryOp):
-            cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-            if cuda_func:
-                prim = CUDA_FUNC_TO_PRIMITIVE.get(cuda_func)
-                if prim:
-                    self.used_ops.add(prim)
-            self._collect_ops(node.a)
-            self._collect_ops(node.b)
-            self._collect_ops(node.c)
-        elif isinstance(node, MCLAssignment):
-            self._collect_ops(node.value)
-        elif isinstance(node, MCLSboxLookup):
-            self.used_ops.add('sbox')
-            self._collect_ops(node.index)
-        elif isinstance(node, MCLForLoop):
-            for stmt in node.body:
-                self._collect_ops(stmt)
-        elif isinstance(node, MCLIfStmt):
-            if node.condition:
-                self._collect_ops(node.condition)
-            for stmt in node.then_body:
-                self._collect_ops(stmt)
-            for stmt in node.else_body:
-                self._collect_ops(stmt)
-        elif isinstance(node, MCLFunctionDef):
-            for stmt in node.body:
-                self._collect_ops(stmt)
-        elif isinstance(node, MCLFunctionCall):
-            for arg in node.args:
-                self._collect_ops(arg)
-        elif isinstance(node, MCLReturn):
-            self._collect_ops(node.value)
-    
-    def _indent(self) -> str:
-        return self.indent_str * self.indent_level
-    
-    def _generate_array_def(self, array: MCLArrayDef) -> str:
-        """Éú³ÉÊı×é¶¨Òå"""
-        values_str = ", ".join(str(v) for v in array.values)
-        return f"__constant__ mcl_u32 {array.name}[{array.size}] = {{{values_str}}};\n"
-    
-    def _generate_function(self, func: MCLFunctionDef) -> str:
-        """Éú³Éº¯Êı¶¨Òå"""
-        self.local_vars.clear()
+    def compile_from_code(self, mcl_code: str, main_func: str = 'generate') -> Tuple[str, str]:
+        """
+        ä» MCL ä¼ªä»£ç ç¼–è¯‘
         
-        # ²ÎÊıÁĞ±í
-        params = ", ".join(f"mcl_u32 {p}" for p in func.params)
-        
+        å‚æ•°:
+            mcl_code: MCL ä¼ªä»£ç 
+            main_func: ä¸»å‡½æ•°å
+            
+        è¿”å›:
+            (è®¾å¤‡å‡½æ•°ä»£ç , ä¸»å‡½æ•°å)
+        """
+        program = parse_mcl_pseudo(mcl_code, main_func)
+        return self.compile(program)
+    
+    def _compile_function(self, func: MCLFunctionDef) -> str:
+        """ç¼–è¯‘å•ä¸ªå‡½æ•°"""
         lines = []
-        lines.append(f"__device__ {func.return_type} {func.name}({params}) {{")
         
-        self.indent_level += 1
+        # å‡½æ•°è£…é¥°å™¨
+        lines.append('@cuda.jit(device=True)')
         
-        # º¯ÊıÌå
-        for stmt in func.body:
-            lines.append(self._generate_statement(stmt))
+        # å‡½æ•°ç­¾å
+        params = ', '.join(func.params) if func.params else ''
+        lines.append(f'def {func.name}({params}):')
         
-        self.indent_level -= 1
-        lines.append("}")
+        self._indent_level = 1
         
-        return "\n".join(lines)
-    
-    def _generate_statement(self, node: MCLNode) -> str:
-        """Éú³ÉÓï¾ä"""
-        if isinstance(node, MCLAssignment):
-            return self._generate_assignment(node)
-        elif isinstance(node, MCLForLoop):
-            return self._generate_for_loop(node)
-        elif isinstance(node, MCLIfStmt):
-            return self._generate_if_stmt(node)
-        elif isinstance(node, MCLReturn):
-            return self._generate_return(node)
-        elif isinstance(node, MCLFunctionCall):
-            expr = self._generate_expression(node)
-            return f"{self._indent()}{expr};"
-        
-        return f"{self._indent()}// Unknown statement"
-    
-    def _generate_assignment(self, node: MCLAssignment) -> str:
-        """Éú³É¸³ÖµÓï¾ä"""
-        target = node.target.name
-        value = self._generate_expression(node.value)
-        
-        # ¼ì²éÊÇ·ñĞèÒªÉùÃ÷±äÁ¿
-        if target not in self.local_vars:
-            self.local_vars.add(target)
-            return f"{self._indent()}mcl_u32 {target} = {value};"
+        # å‡½æ•°ä½“
+        if func.body:
+            for node in func.body:
+                stmt_code = self._compile_node(node)
+                if stmt_code:
+                    lines.append(self._indent(stmt_code))
         else:
-            return f"{self._indent()}{target} = {value};"
-    
-    def _generate_expression(self, node: MCLNode) -> str:
-        """Éú³É±í´ïÊ½"""
-        if isinstance(node, MCLValue):
-            if node.is_const:
-                return str(node.const_value)
-            return node.name
+            lines.append(self._indent('pass'))
         
+        self._indent_level = 0
+        return '\n'.join(lines)
+    
+    def _compile_node(self, node: MCLNode) -> str:
+        """ç¼–è¯‘ AST èŠ‚ç‚¹"""
+        if isinstance(node, MCLAssignment):
+            return self._compile_assignment(node)
         elif isinstance(node, MCLBinaryOp):
-            return self._generate_binary_op(node)
-        
+            return self._compile_binary_op(node)
         elif isinstance(node, MCLUnaryOp):
-            return self._generate_unary_op(node)
-        
-        elif isinstance(node, MCLTernaryOp):
-            return self._generate_ternary_op(node)
-        
+            return self._compile_unary_op(node)
+        elif isinstance(node, MCLValue):
+            return self._compile_value(node)
+        elif isinstance(node, MCLForLoop):
+            return self._compile_for_loop(node)
+        elif isinstance(node, MCLIfStmt):
+            return self._compile_if_stmt(node)
+        elif isinstance(node, MCLReturn):
+            return self._compile_return(node)
         elif isinstance(node, MCLSboxLookup):
-            index = self._generate_expression(node.index)
-            return f"mcl_sbox_lookup({index}, {node.sbox_name})"
-        
-        elif isinstance(node, MCLArrayAccess):
-            index = self._generate_expression(node.index)
-            return f"{node.array}[{index}]"
-        
+            return self._compile_sbox_lookup(node)
         elif isinstance(node, MCLFunctionCall):
-            args = ", ".join(self._generate_expression(a) for a in node.args)
-            return f"{node.name}({args})"
+            return self._compile_function_call(node)
+        elif isinstance(node, MCLArrayAccess):
+            return self._compile_array_access(node)
         
-        return "0"
+        return ''
     
-    def _generate_binary_op(self, node: MCLBinaryOp) -> str:
-        """Éú³É¶şÔª²Ù×÷"""
-        left = self._generate_expression(node.left)
-        right = self._generate_expression(node.right)
+    def _compile_assignment(self, node: MCLAssignment) -> str:
+        """ç¼–è¯‘èµ‹å€¼è¯­å¥"""
+        target = self._compile_node(node.target)
+        value = self._compile_node(node.value)
+        return f'{target} = uint32({value})'
+    
+    def _compile_binary_op(self, node: MCLBinaryOp) -> str:
+        """ç¼–è¯‘äºŒå…ƒæ“ä½œ"""
+        left = self._compile_node(node.left)
+        right = self._compile_node(node.right)
         
-        cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-        if cuda_func:
-            return f"{cuda_func}({left}, {right})"
-        
-        # Ö±½ÓÊ¹ÓÃ²Ù×÷·û
-        op_symbols = {
+        op_map = {
             MCLOpType.XOR: '^',
             MCLOpType.AND: '&',
             MCLOpType.OR: '|',
@@ -220,122 +156,125 @@ class MCLCudaCodeGenerator:
             MCLOpType.SHR: '>>',
         }
         
-        symbol = op_symbols.get(node.op, '^')
-        return f"({left} {symbol} {right})"
+        op_str = op_map.get(node.op, '^')
+        
+        # å¯¹äºåŠ æ³•æ“ä½œï¼Œéœ€è¦å–æ¨¡ä¿è¯32ä½
+        if node.op == MCLOpType.ADD:
+            return f'uint32(({left} {op_str} {right}) & 0xFFFFFFFF)'
+        
+        return f'({left} {op_str} {right})'
     
-    def _generate_unary_op(self, node: MCLUnaryOp) -> str:
-        """Éú³ÉÒ»Ôª²Ù×÷"""
-        operand = self._generate_expression(node.operand)
+    def _compile_unary_op(self, node: MCLUnaryOp) -> str:
+        """ç¼–è¯‘ä¸€å…ƒæ“ä½œ"""
+        operand = self._compile_node(node.operand)
         
         if node.op == MCLOpType.NOT:
-            return f"(~{operand})"
-        
-        cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-        if cuda_func:
-            if node.shift_amount is not None:
-                return f"{cuda_func}({operand}, {node.shift_amount})"
-            return f"{cuda_func}({operand})"
+            return f'uint32(~{operand} & 0xFFFFFFFF)'
+        elif node.op == MCLOpType.ROTL:
+            n = node.shift_amount or 1
+            return f'uint32((({operand} << {n}) | ({operand} >> {32 - n})) & 0xFFFFFFFF)'
+        elif node.op == MCLOpType.ROTR:
+            n = node.shift_amount or 1
+            return f'uint32((({operand} >> {n}) | ({operand} << {32 - n})) & 0xFFFFFFFF)'
         
         return operand
     
-    def _generate_ternary_op(self, node: MCLTernaryOp) -> str:
-        """Éú³ÉÈıÔª²Ù×÷"""
-        a = self._generate_expression(node.a)
-        b = self._generate_expression(node.b)
-        c = self._generate_expression(node.c)
-        
-        cuda_func = OP_TO_CUDA_FUNC.get(node.op)
-        if cuda_func:
-            return f"{cuda_func}({a}, {b}, {c})"
-        
-        return f"({a} ^ {b} ^ {c})"
+    def _compile_value(self, node: MCLValue) -> str:
+        """ç¼–è¯‘å€¼èŠ‚ç‚¹"""
+        if node.is_const:
+            # æ•´æ•°å¸¸é‡
+            if isinstance(node.const_value, int):
+                return f'uint32({hex(node.const_value)})'
+            return str(node.const_value)
+        return node.name
     
-    def _generate_for_loop(self, node: MCLForLoop) -> str:
-        """Éú³É for Ñ­»·"""
+    def _compile_for_loop(self, node: MCLForLoop) -> str:
+        """ç¼–è¯‘ for å¾ªç¯"""
         lines = []
+        lines.append(f'for {node.var} in range({node.start}, {node.end}):')
         
-        # Ê¹ÓÃ #pragma unroll ÓÅ»¯
-        if node.end - node.start <= 64:
-            lines.append(f"{self._indent()}#pragma unroll")
+        old_indent = self._indent_level
+        self._indent_level += 1
         
-        lines.append(f"{self._indent()}for (int {node.var} = {node.start}; {node.var} < {node.end}; {node.var}++) {{")
+        if node.body:
+            for stmt in node.body:
+                stmt_code = self._compile_node(stmt)
+                if stmt_code:
+                    lines.append(self._indent(stmt_code))
+        else:
+            lines.append(self._indent('pass'))
         
-        self.indent_level += 1
-        for stmt in node.body:
-            lines.append(self._generate_statement(stmt))
-        self.indent_level -= 1
-        
-        lines.append(f"{self._indent()}}}")
-        
-        return "\n".join(lines)
+        self._indent_level = old_indent
+        return '\n'.join(lines)
     
-    def _generate_if_stmt(self, node: MCLIfStmt) -> str:
-        """Éú³É if Óï¾ä"""
+    def _compile_if_stmt(self, node: MCLIfStmt) -> str:
+        """ç¼–è¯‘ if è¯­å¥"""
         lines = []
+        condition = self._compile_node(node.condition)
+        lines.append(f'if {condition}:')
         
-        condition = self._generate_expression(node.condition) if node.condition else "1"
-        lines.append(f"{self._indent()}if ({condition}) {{")
+        old_indent = self._indent_level
+        self._indent_level += 1
         
-        self.indent_level += 1
-        for stmt in node.then_body:
-            lines.append(self._generate_statement(stmt))
-        self.indent_level -= 1
+        # then åˆ†æ”¯
+        if node.then_body:
+            for stmt in node.then_body:
+                stmt_code = self._compile_node(stmt)
+                if stmt_code:
+                    lines.append(self._indent(stmt_code))
+        else:
+            lines.append(self._indent('pass'))
         
+        # else åˆ†æ”¯
         if node.else_body:
-            lines.append(f"{self._indent()}}} else {{")
-            self.indent_level += 1
+            self._indent_level = old_indent
+            lines.append(self._indent('else:'))
+            self._indent_level += 1
             for stmt in node.else_body:
-                lines.append(self._generate_statement(stmt))
-            self.indent_level -= 1
+                stmt_code = self._compile_node(stmt)
+                if stmt_code:
+                    lines.append(self._indent(stmt_code))
         
-        lines.append(f"{self._indent()}}}")
-        
-        return "\n".join(lines)
+        self._indent_level = old_indent
+        return '\n'.join(lines)
     
-    def _generate_return(self, node: MCLReturn) -> str:
-        """Éú³É return Óï¾ä"""
-        value = self._generate_expression(node.value)
-        return f"{self._indent()}return {value};"
+    def _compile_return(self, node: MCLReturn) -> str:
+        """ç¼–è¯‘ return è¯­å¥"""
+        value = self._compile_node(node.value)
+        return f'return uint32({value})'
+    
+    def _compile_sbox_lookup(self, node: MCLSboxLookup) -> str:
+        """ç¼–è¯‘ Sç›’æŸ¥è¡¨"""
+        index = self._compile_node(node.index)
+        return f'{node.sbox_name}[{index}]'
+    
+    def _compile_function_call(self, node: MCLFunctionCall) -> str:
+        """ç¼–è¯‘å‡½æ•°è°ƒç”¨"""
+        args = ', '.join(self._compile_node(a) for a in node.args)
+        return f'{node.name}({args})'
+    
+    def _compile_array_access(self, node: MCLArrayAccess) -> str:
+        """ç¼–è¯‘æ•°ç»„è®¿é—®"""
+        index = self._compile_node(node.index)
+        return f'{node.array}[{index}]'
+    
+    def _indent(self, code: str) -> str:
+        """æ·»åŠ ç¼©è¿›"""
+        indent = '    ' * self._indent_level
+        lines = code.split('\n')
+        return '\n'.join(indent + line if line else line for line in lines)
 
 
-class MCLCudaCompiler:
-    """MCL CUDA ±àÒëÆ÷Ö÷Àà"""
+def compile_to_cuda(mcl_code: str, main_func: str = 'generate') -> Tuple[str, str]:
+    """
+    ä¾¿æ·å‡½æ•°: å°† MCL ä¼ªä»£ç ç¼–è¯‘ä¸º CUDA è®¾å¤‡å‡½æ•°ä»£ç 
     
-    def __init__(self):
-        self.code_generator = MCLCudaCodeGenerator()
-        self._cache: Dict[str, any] = {}
-    
-    def compile_python(self, python_code: str, main_func: str = 'generate') -> str:
-        """±àÒë Python ´úÂëÎª CUDA ´úÂë"""
-        # ¼ì²é»º´æ
-        cache_key = hashlib.md5(python_code.encode()).hexdigest()
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+    å‚æ•°:
+        mcl_code: MCL ä¼ªä»£ç 
+        main_func: ä¸»å‡½æ•°å
         
-        # ½âÎöÎª MCL AST
-        program = parse_python_to_mcl(python_code, main_func)
-        
-        # Éú³É CUDA ´úÂë
-        cuda_code = self.code_generator.generate(program)
-        
-        # »º´æ
-        self._cache[cache_key] = cuda_code
-        
-        return cuda_code
-    
-    def compile_to_numba_kernel(self, python_code: str, main_func: str = 'generate'):
-        """±àÒëÎª Numba CUDA ÄÚºË£¨Ö±½Ó¿ÉÖ´ĞĞ£©"""
-        from .runtime import MCLCudaRuntime
-        
-        cuda_code = self.compile_python(python_code, main_func)
-        return MCLCudaRuntime.create_kernel_from_code(cuda_code)
-    
-    def get_cuda_code(self, python_code: str, main_func: str = 'generate') -> str:
-        """»ñÈ¡Éú³ÉµÄ CUDA ´úÂë£¨ÓÃÓÚµ÷ÊÔ£©"""
-        return self.compile_python(python_code, main_func)
-
-
-def compile_mcl_to_cuda(python_code: str, main_func: str = 'generate') -> str:
-    """±ã½İº¯Êı£º±àÒë Python ´úÂëÎª CUDA"""
+    è¿”å›:
+        (è®¾å¤‡å‡½æ•°ä»£ç , ä¸»å‡½æ•°å)
+    """
     compiler = MCLCudaCompiler()
-    return compiler.compile_python(python_code, main_func)
+    return compiler.compile_from_code(mcl_code, main_func)

@@ -136,6 +136,55 @@
               </div>
             </div>
 
+            <!-- 样本生成加速卡片 (MCL CUDA Compiler) -->
+            <div v-if="statusText !== '未完成' && hasGenerateTimings" class="generate-card">
+              <div class="generate-card-header">
+                <div class="generate-icon">🚀</div>
+                <div class="generate-title">样本生成</div>
+                <div class="header-right">
+                  <!-- 加速比徽章 -->
+                  <div v-if="generateTimings?.mode === 'gpu' && generateSpeedupRatio !== '-'" class="speedup-badge-wrapper">
+                    <div class="speedup-badge generate-speedup">
+                      <span class="speedup-label">加速比</span>
+                      <span class="speedup-value">{{ generateSpeedupRatio }}×</span>
+                    </div>
+                    <div class="speedup-tooltip">
+                      <div class="tooltip-row"><span>CPU 基准</span><b>~1 MB/s</b></div>
+                      <div class="tooltip-row"><span>GPU 吞吐量</span><b>{{ generateTimings?.throughput_mbps?.toFixed(1) }} MB/s</b></div>
+                      <div class="tooltip-divider"></div>
+                      <div class="tooltip-note">MCL CUDA Compiler 动态编译加速</div>
+                    </div>
+                  </div>
+                  <div class="gpu-method-badge" :class="generateModeBadgeClass" :title="generateTimings?.reason || ''">
+                    {{ generateModeText }}
+                  </div>
+                </div>
+              </div>
+              <!-- 回退原因提示 -->
+              <div v-if="generateTimings?.engine === 'cpu_fallback'" class="fallback-reason">
+                <span class="fallback-icon">⚠️</span>
+                <span class="fallback-text">{{ generateTimings?.reason }}</span>
+              </div>
+              <div class="generate-timings">
+                <div class="timing-item" v-if="generateTimings?.total_ms !== undefined">
+                  <div class="timing-label">生成耗时</div>
+                  <div class="timing-value">{{ generateTimings.total_ms?.toFixed(1) }} <span class="timing-unit">ms</span></div>
+                </div>
+                <div class="timing-item highlight" v-if="generateTimings?.throughput_mbps !== undefined">
+                  <div class="timing-label">吞吐量</div>
+                  <div class="timing-value">{{ generateTimings.throughput_mbps?.toFixed(1) }} <span class="timing-unit">MB/s</span></div>
+                </div>
+                <div class="timing-item" v-if="result?.nBits">
+                  <div class="timing-label">数据量</div>
+                  <div class="timing-value">{{ formatBits(result.nBits * (result.mSeq || 1)) }} <span class="timing-unit">bits</span></div>
+                </div>
+                <div class="timing-item">
+                  <div class="timing-label">序列数</div>
+                  <div class="timing-value">{{ result?.mSeq || 1 }}</div>
+                </div>
+              </div>
+            </div>
+
             <!-- GPU 计算信息卡片 -->
             <div v-if="statusText !== '未完成' && (methodText !== '-' || timingsText)" class="gpu-card">
               <div class="gpu-card-header">
@@ -259,10 +308,20 @@ const currentError = ref('')
 const errorFilter = ref('')
 const currentErrorObj = computed(() => normalizeError(currentError.value))
 const hasErrorMeta = computed(() => !!(currentErrorObj.value.meta && Object.keys(currentErrorObj.value.meta).length))
-const errorSectionVisible = computed(() => statusText.value === '失败')
+// 只有真正的异常错误（有 techStack 或 techCode 不是 UNKNOWN/TEST_FAILED）才显示错误详情
+const errorSectionVisible = computed(() => {
+  if (statusText.value !== '失败') return false
+  const err = currentErrorObj.value
+  // 如果有堆栈信息，说明是真正的异常
+  if (err.techStack) return true
+  // 如果错误代码不是 UNKNOWN 或 TEST_FAILED，说明是真正的错误
+  if (err.techCode && err.techCode !== 'UNKNOWN' && err.techCode !== 'TEST_FAILED') return true
+  return false
+})
 const metaErrorVisible = computed(() => statusText.value !== '成功' && !!currentError.value)
 const insufficientSectionVisible = computed(() => !!(result.value && result.value.summary && result.value.summary.pass === false))
-const chartVisible = computed(() => !!(result.value && result.value.summary && result.value.summary.pass === true && Array.isArray(result.value.tests) && result.value.tests.length > 0))
+// 修改：有测试结果就显示图表，无论通过与否
+const chartVisible = computed(() => !!(result.value && result.value.summary && Array.isArray(result.value.tests) && result.value.tests.length > 0))
 const chartRef = ref(null)
 let chartInst = null
 const failedTests = computed(() => {
@@ -424,6 +483,58 @@ const methodText = computed(() => {
   const r = result.value
   const sr = r && r.summary
   return (sr && (sr.method || sr.computeMethod)) || r?.method || r?.computeMethod || '-'
+})
+
+// ==================== 样本生成计时 ====================
+const generateTimings = computed(() => {
+  const r = result.value
+  if (!r) return null
+  // 优先从 generateTimings 字段获取
+  const gt = r.generateTimings
+  if (gt && (gt.total_ms !== undefined || gt.mode !== undefined)) {
+    return gt
+  }
+  return null
+})
+
+const hasGenerateTimings = computed(() => {
+  const gt = generateTimings.value
+  return gt && (gt.total_ms !== undefined || gt.throughput_mbps !== undefined)
+})
+
+const generateModeText = computed(() => {
+  const gt = generateTimings.value
+  if (!gt) return '-'
+  const mode = gt.mode
+  const engine = gt.engine
+  // 优先显示更具体的引擎信息
+  if (engine === 'mcl_cuda') return 'GPU 加速'
+  if (engine === 'cpu_fallback') return 'CPU (回退)'
+  if (engine === 'cpu') return 'CPU'
+  // 兼容旧格式
+  if (mode === 'gpu') return 'GPU 加速'
+  if (mode === 'cpu' || mode === 'raw') return 'CPU'
+  if (mode === 'raw-fallback') return 'CPU (回退)'
+  return mode || '-'
+})
+
+const generateModeBadgeClass = computed(() => {
+  const gt = generateTimings.value
+  if (!gt) return ''
+  return gt.mode === 'gpu' ? 'gpu-badge' : 'cpu-badge'
+})
+
+// 样本生成加速比 - 由于没有确定的基准，暂不显示加速比
+// 只有当后端提供了 cpu_baseline_ms 时才计算
+const generateSpeedupRatio = computed(() => {
+  const gt = generateTimings.value
+  if (!gt) return '-'
+  // 只有当后端提供了 CPU 基准时间时才计算加速比
+  if (gt.cpu_baseline_ms && gt.gpu_time_ms) {
+    const ratio = gt.cpu_baseline_ms / gt.gpu_time_ms
+    return ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)
+  }
+  return '-'
 })
 
 // CPU基准数据（根据实验测得，nBits -> CPU耗时ms）
@@ -985,6 +1096,19 @@ watch([showDialog, result], async ([sd, res]) => {
 .gpu-badge { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color:#fff; }
 .cpu-badge { background: rgba(255,255,255,0.2); color:#fff; }
 
+/* 样本生成卡片 (MCL CUDA Compiler) */
+.generate-card { background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%); border-radius:14px; padding:16px 20px; color:#fff; box-shadow: 0 4px 16px rgba(124,58,237,0.25); }
+.generate-card-header { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+.generate-icon { font-size:24px; }
+.generate-title { font-size:16px; font-weight:600; flex:1; }
+.generate-timings { display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; }
+.generate-speedup { background: linear-gradient(135deg, #ec4899 0%, #db2777 100%); }
+
+/* 回退原因提示 */
+.fallback-reason { background: rgba(255,255,255,0.15); border-radius:8px; padding:8px 12px; margin-bottom:14px; display:flex; align-items:center; gap:8px; font-size:12px; }
+.fallback-icon { font-size:14px; }
+.fallback-text { color:rgba(255,255,255,0.9); word-break:break-all; }
+
 /* 加速比徽章（带tooltip） */
 .speedup-badge-wrapper { position:relative; }
 .speedup-badge { display:flex; align-items:center; gap:8px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); padding:6px 14px; border-radius:20px; cursor:pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; }
@@ -1020,8 +1144,8 @@ watch([showDialog, result], async ([sd, res]) => {
 .placeholder-card { width:min(640px, 96%); border:1px solid var(--el-border-color); border-radius:12px; padding:24px; background: var(--el-bg-color); text-align:center; box-shadow: 0 10px 26px rgba(0,0,0,0.06); }
 .ph-title { font-size:18px; font-weight:600; color: var(--el-text-color-primary); margin-bottom:6px; }
 .ph-desc { color: var(--el-text-color-secondary); }
-@media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } .summary-row { grid-template-columns: repeat(3, 1fr); } .header-right { flex-wrap:wrap; } }
+@media (max-width: 1024px) { .tasks { grid-template-columns: 220px 1fr; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } .generate-timings { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 768px) { .tasks { grid-template-columns: 1fr; } .left { flex-direction:row; } .gpu-timings { grid-template-columns: repeat(2, 1fr); } .generate-timings { grid-template-columns: repeat(2, 1fr); } .summary-row { grid-template-columns: repeat(3, 1fr); } .header-right { flex-wrap:wrap; } }
 
 /* ========== 任务进度面板样式 ========== */
 

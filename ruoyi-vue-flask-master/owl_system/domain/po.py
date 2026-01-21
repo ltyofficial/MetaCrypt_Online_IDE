@@ -304,6 +304,10 @@ class SysRandomnessTaskPo(db.Model):
     lcplt_h2d_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT H2D(ms)')
     lcplt_kernel_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT Kernel(ms)')
     lcplt_d2h_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT D2H(ms)')
+    # MCL CUDA 样本生成计时字段
+    generate_total_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='样本生成总耗时(ms)')
+    generate_mode: Mapped[Optional[str]] = mapped_column(String(16), comment='样本生成模式(gpu/cpu)')
+    generate_throughput_mbps: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='样本生成吞吐量(MB/s)')
     # 可复现性扩展字段
     env_json: Mapped[Optional[str]] = mapped_column(LONGTEXT, comment='执行环境信息(JSON)')
     input_hash: Mapped[Optional[str]] = mapped_column(String(64), comment='输入数据SHA256哈希')
@@ -312,4 +316,5 @@ class SysRandomnessTaskPo(db.Model):
     exec_path: Mapped[Optional[str]] = mapped_column(String(32), comment='执行路径(lcplt-gpu/lcplt-cpu)')
     # 分布式计算扩展字段
     target_queue: Mapped[Optional[str]] = mapped_column(String(32), comment='目标队列(gpu_high/gpu_low/cpu_high/cpu_default)')
+    celery_task_id: Mapped[Optional[str]] = mapped_column(String(64), comment='Celery 任务 ID')
     worker_node: Mapped[Optional[str]] = mapped_column(String(64), comment='执行Worker节点标识')

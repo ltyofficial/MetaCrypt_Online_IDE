@@ -1,278 +1,229 @@
 # -*- coding: utf-8 -*-
 """
-MCL CUDA »ù±¾²Ù×÷¿â
+CUDA åŸè¯­æ“ä½œå®šä¹‰
 
-¶¨ÒåËùÓĞ MCL ÔªÄ£ĞÍËã×ÓµÄ CUDA ÊµÏÖ¡£
-ÕâĞ©º¯Êı½«±»±àÒëÎª CUDA device º¯Êı£¬¹©ÓÃ»§Ëã·¨ÄÚºËµ÷ÓÃ¡£
+å®šä¹‰å¯åœ¨ Numba CUDA å†…æ ¸ä¸­ä½¿ç”¨çš„å¯†ç å­¦åŸè¯­æ“ä½œã€‚
+è¿™äº›æ˜¯åŸºç¡€æ“ä½œï¼Œç”¨äºç»„åˆæ„å»ºæ›´å¤æ‚çš„å¯†ç ç®—æ³•ã€‚
 
-MCL Ëã×Ó·ÖÀà:
-1. ×éºÏÂß¼­Ôª: AND, OR, XOR, NOT, AND_XOR, OR_AND
-2. ÒÆÎ»ÔËËãÔª: SHL, SHR, ROTL, ROTR  
-3. SBOX Ôª: SºĞ²é±í
-4. ËãÊõÔËËãÔª: ADD, SUB, MUL_MOD
-5. ¿ØÖÆÔª: FOR, IF/ELSE
-
-ËùÓĞ²Ù×÷ÊıÍ³Ò»Îª 32 bit (uint32_t)
+æ³¨æ„: è¿™äº›åŸè¯­ä¸æ˜¯é¢„å®šä¹‰å†…æ ¸ï¼Œè€Œæ˜¯å¯å¤ç”¨çš„åŸºç¡€æ“ä½œã€‚
+ç”¨æˆ·ç®—æ³•é€šè¿‡ç»„åˆè¿™äº›åŸè¯­æ¥å®ç°å…·ä½“åŠŸèƒ½ã€‚
 """
 
-from typing import Dict
+from typing import Dict, List, Tuple
 
-# CUDA »ù±¾ÀàĞÍ¶¨Òå
-CUDA_HEADER = '''
-#include <stdint.h>
-#include <cuda_runtime.h>
 
-// MCL »ù±¾ÀàĞÍ
-typedef uint32_t mcl_u32;
-typedef uint8_t mcl_u8;
+# ============================================================
+# å¸¸é‡å®šä¹‰
+# ============================================================
 
-// ³£Á¿ÄÚ´æÖĞµÄ SºĞ£¨×î¶àÖ§³Ö 256 ×Ö½Ú£©
-__constant__ mcl_u32 d_sbox[256];
+# 32ä½æ©ç 
+MASK_32 = 0xFFFFFFFF
 
-'''
+# 64ä½æ©ç 
+MASK_64 = 0xFFFFFFFFFFFFFFFF
 
-# MCL »ù±¾²Ù×÷µÄ CUDA ÊµÏÖ
-MCL_CUDA_PRIMITIVES: Dict[str, str] = {}
 
-# ============= 1. ×éºÏÂß¼­ÔËËã =============
+# ============================================================
+# Numba CUDA åŸè¯­ä»£ç æ¨¡æ¿
+# ============================================================
 
-MCL_CUDA_PRIMITIVES['and'] = '''
-__device__ __forceinline__ mcl_u32 mcl_and(mcl_u32 a, mcl_u32 b) {
-    return a & b;
+# å¾ªç¯å·¦ç§» (32ä½)
+ROTL32_CODE = """
+@cuda.jit(device=True)
+def rotl32(x, n):
+    '''32ä½å¾ªç¯å·¦ç§»'''
+    return uint32(((x << n) | (x >> (32 - n))) & 0xFFFFFFFF)
+"""
+
+# å¾ªç¯å³ç§» (32ä½)
+ROTR32_CODE = """
+@cuda.jit(device=True)
+def rotr32(x, n):
+    '''32ä½å¾ªç¯å³ç§»'''
+    return uint32(((x >> n) | (x << (32 - n))) & 0xFFFFFFFF)
+"""
+
+# 32ä½åŠ æ³• (å¸¦æº¢å‡ºå¤„ç†)
+ADD32_CODE = """
+@cuda.jit(device=True)
+def add32(a, b):
+    '''32ä½åŠ æ³•'''
+    return uint32((a + b) & 0xFFFFFFFF)
+"""
+
+# å¼‚æˆ–æ“ä½œ
+XOR_CODE = """
+@cuda.jit(device=True)
+def xor_op(a, b):
+    '''å¼‚æˆ–æ“ä½œ'''
+    return uint32(a ^ b)
+"""
+
+# ä¸æ“ä½œ
+AND_CODE = """
+@cuda.jit(device=True)
+def and_op(a, b):
+    '''ä¸æ“ä½œ'''
+    return uint32(a & b)
+"""
+
+# æˆ–æ“ä½œ
+OR_CODE = """
+@cuda.jit(device=True)
+def or_op(a, b):
+    '''æˆ–æ“ä½œ'''
+    return uint32(a | b)
+"""
+
+# å–åæ“ä½œ
+NOT_CODE = """
+@cuda.jit(device=True)
+def not_op(x):
+    '''å–åæ“ä½œ'''
+    return uint32(~x & 0xFFFFFFFF)
+"""
+
+# å­—èŠ‚äº¤æ¢ (å¤§å°ç«¯è½¬æ¢)
+BSWAP32_CODE = """
+@cuda.jit(device=True)
+def bswap32(x):
+    '''32ä½å­—èŠ‚åºäº¤æ¢'''
+    return uint32(
+        ((x & 0xFF000000) >> 24) |
+        ((x & 0x00FF0000) >> 8) |
+        ((x & 0x0000FF00) << 8) |
+        ((x & 0x000000FF) << 24)
+    )
+"""
+
+# æ¡ä»¶é€‰æ‹© (ä¸‰å…ƒæ“ä½œ)
+SELECT_CODE = """
+@cuda.jit(device=True)
+def select(cond, a, b):
+    '''æ¡ä»¶é€‰æ‹©: cond ? a : b'''
+    if cond:
+        return uint32(a)
+    return uint32(b)
+"""
+
+# ä½æ··åˆ (Ch å‡½æ•°, ç”¨äº SHA-256 ç­‰)
+CH_CODE = """
+@cuda.jit(device=True)
+def ch(x, y, z):
+    '''CH å‡½æ•°: (x & y) ^ (~x & z)'''
+    return uint32((x & y) ^ (~x & z))
+"""
+
+# ä½æ··åˆ (Maj å‡½æ•°, ç”¨äº SHA-256 ç­‰)
+MAJ_CODE = """
+@cuda.jit(device=True)
+def maj(x, y, z):
+    '''MAJ å‡½æ•°: (x & y) ^ (x & z) ^ (y & z)'''
+    return uint32((x & y) ^ (x & z) ^ (y & z))
+"""
+
+# ä½æ··åˆ (Parity å‡½æ•°, ç”¨äº SHA-1 ç­‰)
+PARITY_CODE = """
+@cuda.jit(device=True)
+def parity(x, y, z):
+    '''PARITY å‡½æ•°: x ^ y ^ z'''
+    return uint32(x ^ y ^ z)
+"""
+
+
+# ============================================================
+# åŸè¯­æ³¨å†Œè¡¨
+# ============================================================
+
+# æ‰€æœ‰å¯ç”¨åŸè¯­çš„ä»£ç æ¨¡æ¿
+PRIMITIVE_TEMPLATES: Dict[str, str] = {
+    'rotl32': ROTL32_CODE,
+    'rotr32': ROTR32_CODE,
+    'add32': ADD32_CODE,
+    'xor': XOR_CODE,
+    'and': AND_CODE,
+    'or': OR_CODE,
+    'not': NOT_CODE,
+    'bswap32': BSWAP32_CODE,
+    'select': SELECT_CODE,
+    'ch': CH_CODE,
+    'maj': MAJ_CODE,
+    'parity': PARITY_CODE,
 }
-'''
 
-MCL_CUDA_PRIMITIVES['or'] = '''
-__device__ __forceinline__ mcl_u32 mcl_or(mcl_u32 a, mcl_u32 b) {
-    return a | b;
-}
-'''
 
-MCL_CUDA_PRIMITIVES['xor'] = '''
-__device__ __forceinline__ mcl_u32 mcl_xor(mcl_u32 a, mcl_u32 b) {
-    return a ^ b;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['not'] = '''
-__device__ __forceinline__ mcl_u32 mcl_not(mcl_u32 a) {
-    return ~a;
-}
-'''
-
-# ¸´ºÏÂß¼­ÔËËã£¨´øÒşÊ½ÁÙÊ±±äÁ¿£©
-MCL_CUDA_PRIMITIVES['and_xor'] = '''
-__device__ __forceinline__ mcl_u32 mcl_and_xor(mcl_u32 a, mcl_u32 b, mcl_u32 c) {
-    // (A & B) ^ C
-    return (a & b) ^ c;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['or_and'] = '''
-__device__ __forceinline__ mcl_u32 mcl_or_and(mcl_u32 a, mcl_u32 b, mcl_u32 c) {
-    // (A | B) & C
-    return (a | b) & c;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['xor_xor'] = '''
-__device__ __forceinline__ mcl_u32 mcl_xor_xor(mcl_u32 a, mcl_u32 b, mcl_u32 c) {
-    // A ^ B ^ C
-    return a ^ b ^ c;
-}
-'''
-
-# ============= 2. ÒÆÎ»ÔËËã =============
-
-MCL_CUDA_PRIMITIVES['shl'] = '''
-__device__ __forceinline__ mcl_u32 mcl_shl(mcl_u32 x, mcl_u32 n) {
-    return x << (n & 31);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['shr'] = '''
-__device__ __forceinline__ mcl_u32 mcl_shr(mcl_u32 x, mcl_u32 n) {
-    return x >> (n & 31);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['rotl'] = '''
-__device__ __forceinline__ mcl_u32 mcl_rotl(mcl_u32 x, mcl_u32 n) {
-    n = n & 31;
-    return (x << n) | (x >> (32 - n));
-}
-'''
-
-MCL_CUDA_PRIMITIVES['rotr'] = '''
-__device__ __forceinline__ mcl_u32 mcl_rotr(mcl_u32 x, mcl_u32 n) {
-    n = n & 31;
-    return (x >> n) | (x << (32 - n));
-}
-'''
-
-# ´ø×éºÏ²Ù×÷µÄÑ­»·×óÒÆ
-MCL_CUDA_PRIMITIVES['rotl_xor'] = '''
-__device__ __forceinline__ mcl_u32 mcl_rotl_xor(mcl_u32 x, mcl_u32 n) {
-    // X ^ (X <<< n)
-    mcl_u32 rotated = mcl_rotl(x, n);
-    return x ^ rotated;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['rotl_and'] = '''
-__device__ __forceinline__ mcl_u32 mcl_rotl_and(mcl_u32 x, mcl_u32 n) {
-    // X & (X <<< n)
-    mcl_u32 rotated = mcl_rotl(x, n);
-    return x & rotated;
-}
-'''
-
-# ============= 3. SºĞÔËËã =============
-
-MCL_CUDA_PRIMITIVES['sbox'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sbox_lookup(mcl_u32 x, const mcl_u32* sbox) {
-    // 8-bit SºĞ²é±í
-    return sbox[x & 0xFF];
-}
-
-__device__ __forceinline__ mcl_u32 mcl_sbox_lookup_const(mcl_u32 x) {
-    // Ê¹ÓÃ³£Á¿ÄÚ´æÖĞµÄ SºĞ
-    return d_sbox[x & 0xFF];
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sbox_4x4'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sbox_4x4(mcl_u32 x, const mcl_u32* sbox) {
-    // 4-bit SºĞ²é±í (16 entries)
-    return sbox[x & 0x0F];
-}
-'''
-
-# ============= 4. ËãÊõÔËËã =============
-
-MCL_CUDA_PRIMITIVES['add'] = '''
-__device__ __forceinline__ mcl_u32 mcl_add(mcl_u32 a, mcl_u32 b) {
-    return (a + b) & 0xFFFFFFFF;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sub'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sub(mcl_u32 a, mcl_u32 b) {
-    return (a - b) & 0xFFFFFFFF;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['mul_mod'] = '''
-__device__ __forceinline__ mcl_u32 mcl_mul_mod(mcl_u32 a, mcl_u32 b, mcl_u32 mod) {
-    // Ä£³ËÔËËã
-    return (mcl_u32)(((uint64_t)a * b) % mod);
-}
-'''
-
-# ============= 5. ×Ö½Ú²Ù×÷ =============
-
-MCL_CUDA_PRIMITIVES['byte_swap'] = '''
-__device__ __forceinline__ mcl_u32 mcl_byte_swap(mcl_u32 x) {
-    // ×Ö½ÚĞò½»»» (´ó¶Ë <-> Ğ¡¶Ë)
-    return __byte_perm(x, 0, 0x0123);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['get_byte'] = '''
-__device__ __forceinline__ mcl_u8 mcl_get_byte(mcl_u32 x, int idx) {
-    // »ñÈ¡µÚ idx ¸ö×Ö½Ú (0-3)
-    return (mcl_u8)((x >> (8 * (3 - idx))) & 0xFF);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['set_byte'] = '''
-__device__ __forceinline__ mcl_u32 mcl_set_byte(mcl_u32 x, mcl_u8 b, int idx) {
-    // ÉèÖÃµÚ idx ¸ö×Ö½Ú
-    mcl_u32 mask = 0xFF << (8 * (3 - idx));
-    return (x & ~mask) | ((mcl_u32)b << (8 * (3 - idx)));
-}
-'''
-
-# ============= 6. SM3 ×¨ÓÃº¯Êı =============
-
-MCL_CUDA_PRIMITIVES['sm3_p0'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_p0(mcl_u32 x) {
-    // SM3 P0 ÖÃ»»º¯Êı: P0(X) = X ^ (X <<< 9) ^ (X <<< 17)
-    return x ^ mcl_rotl(x, 9) ^ mcl_rotl(x, 17);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sm3_p1'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_p1(mcl_u32 x) {
-    // SM3 P1 ÖÃ»»º¯Êı: P1(X) = X ^ (X <<< 15) ^ (X <<< 23)
-    return x ^ mcl_rotl(x, 15) ^ mcl_rotl(x, 23);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sm3_ff0'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_ff0(mcl_u32 x, mcl_u32 y, mcl_u32 z) {
-    // SM3 FF0: X ^ Y ^ Z
-    return x ^ y ^ z;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sm3_ff1'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_ff1(mcl_u32 x, mcl_u32 y, mcl_u32 z) {
-    // SM3 FF1: (X & Y) | (X & Z) | (Y & Z)
-    return (x & y) | (x & z) | (y & z);
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sm3_gg0'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_gg0(mcl_u32 x, mcl_u32 y, mcl_u32 z) {
-    // SM3 GG0: X ^ Y ^ Z
-    return x ^ y ^ z;
-}
-'''
-
-MCL_CUDA_PRIMITIVES['sm3_gg1'] = '''
-__device__ __forceinline__ mcl_u32 mcl_sm3_gg1(mcl_u32 x, mcl_u32 y, mcl_u32 z) {
-    // SM3 GG1: (X & Y) | (~X & Z)
-    return (x & y) | ((~x) & z);
-}
-'''
+def get_primitive_code(name: str) -> str:
+    """
+    è·å–æŒ‡å®šåŸè¯­çš„ Numba CUDA ä»£ç 
+    
+    å‚æ•°:
+        name: åŸè¯­åç§°
+        
+    è¿”å›:
+        åŸè¯­çš„ Numba Python ä»£ç å­—ç¬¦ä¸²
+    """
+    return PRIMITIVE_TEMPLATES.get(name, '')
 
 
 def get_all_primitives() -> str:
-    """»ñÈ¡ËùÓĞ MCL CUDA »ù±¾²Ù×÷µÄ´úÂë"""
-    code = CUDA_HEADER
-    for name, impl in MCL_CUDA_PRIMITIVES.items():
-        code += f"// MCL primitive: {name}\n"
-        code += impl + "\n"
-    return code
-
-
-def get_primitives_for_ops(ops: set) -> str:
-    """¸ù¾İÊ¹ÓÃµÄ²Ù×÷»ñÈ¡ËùĞèµÄ»ù±¾²Ù×÷´úÂë"""
-    code = CUDA_HEADER
+    """
+    è·å–æ‰€æœ‰åŸè¯­çš„ä»£ç 
     
-    # ÒÀÀµ¹ØÏµ
-    dependencies = {
-        'rotl_xor': ['rotl'],
-        'rotl_and': ['rotl'],
-        'sm3_p0': ['rotl'],
-        'sm3_p1': ['rotl'],
+    è¿”å›:
+        æ‰€æœ‰åŸè¯­çš„ Numba Python ä»£ç 
+    """
+    return '\n'.join(PRIMITIVE_TEMPLATES.values())
+
+
+def get_primitives(names: List[str]) -> str:
+    """
+    è·å–æŒ‡å®šåŸè¯­åˆ—è¡¨çš„ä»£ç 
+    
+    å‚æ•°:
+        names: åŸè¯­åç§°åˆ—è¡¨
+        
+    è¿”å›:
+        è¯·æ±‚çš„åŸè¯­çš„ Numba Python ä»£ç 
+    """
+    codes = []
+    for name in names:
+        code = get_primitive_code(name)
+        if code:
+            codes.append(code)
+    return '\n'.join(codes)
+
+
+# ============================================================
+# åŸè¯­æ£€æµ‹
+# ============================================================
+
+def detect_required_primitives(code: str) -> List[str]:
+    """
+    æ£€æµ‹ä»£ç ä¸­ä½¿ç”¨çš„åŸè¯­
+    
+    å‚æ•°:
+        code: Python ä»£ç å­—ç¬¦ä¸²
+        
+    è¿”å›:
+        ä½¿ç”¨åˆ°çš„åŸè¯­åç§°åˆ—è¡¨
+    """
+    required = []
+    
+    # æ£€æµ‹å„ç§åŸè¯­çš„ä½¿ç”¨
+    primitive_patterns = {
+        'rotl32': ['rotl32(', 'rotl('],
+        'rotr32': ['rotr32(', 'rotr('],
+        'add32': ['add32('],
+        'bswap32': ['bswap32(', 'bswap('],
+        'ch': ['ch('],
+        'maj': ['maj('],
+        'parity': ['parity('],
     }
     
-    # ½âÎöÒÀÀµ
-    all_ops = set(ops)
-    for op in ops:
-        if op in dependencies:
-            all_ops.update(dependencies[op])
+    for prim_name, patterns in primitive_patterns.items():
+        for pattern in patterns:
+            if pattern in code:
+                required.append(prim_name)
+                break
     
-    # Éú³É´úÂë
-    for name in sorted(all_ops):
-        if name in MCL_CUDA_PRIMITIVES:
-            code += f"// MCL primitive: {name}\n"
-            code += MCL_CUDA_PRIMITIVES[name] + "\n"
-    
-    return code
-
-
-# µ¼³öËùÓĞ»ù±¾²Ù×÷Ãû³Æ
-AVAILABLE_OPS = list(MCL_CUDA_PRIMITIVES.keys())
+    return required

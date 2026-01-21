@@ -39,5 +39,10 @@ ALTER TABLE sys_randomness_task ADD COLUMN lcplt_h2d_ms DECIMAL(12,3) NULL COMME
 ALTER TABLE sys_randomness_task ADD COLUMN lcplt_d2h_ms DECIMAL(12,3) NULL COMMENT 'LCplt设备到主机耗时(毫秒)';
 ALTER TABLE sys_randomness_task ADD COLUMN lcplt_kernel_ms DECIMAL(12,3) NULL COMMENT 'LCplt内核耗时(毫秒)';
 
+-- MCL CUDA 样本生成计时字段 (2026-01-20)
+ALTER TABLE sys_randomness_task ADD COLUMN generate_total_ms DECIMAL(12,3) NULL COMMENT '样本生成总耗时(毫秒)';
+ALTER TABLE sys_randomness_task ADD COLUMN generate_mode VARCHAR(16) NULL COMMENT '样本生成模式(gpu/cpu/raw-fallback)';
+ALTER TABLE sys_randomness_task ADD COLUMN generate_throughput_mbps DECIMAL(12,3) NULL COMMENT '样本生成吞吐量(MB/s)';
+
 
 

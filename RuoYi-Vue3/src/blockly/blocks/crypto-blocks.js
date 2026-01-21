@@ -159,23 +159,25 @@ Blockly.Blocks['crypto_sbox_8x8'] = {
     reader.onload = (e) => {
       const text = e.target.result;
       try {
-        // 期望CSV数据是逗号分隔的64个十六进制值
-        const values = text.split(',').map(v => v.trim());
+        // 期望CSV数据包含64个十六进制值（支持逗号/换行分隔）
+        const values = String(text)
+          .replace(/\uFEFF/g, '')
+          .split(/[\r\n,]+/)
+          .map(v => v.trim())
+          .filter(v => v.length > 0);
         if (values.length !== 64) {
           throw new Error(`CSV文件应该包含正好64个值，但找到了 ${values.length} 个值`);
         }
         // 验证是否为有效的十六进制值
         values.forEach((val, index) => {
-          if (!/^[0-9a-fA-F]{1,2}$/.test(val)) { // 允许1位或2位十六进制
-             // 尝试补零
-             if (/^[0-9a-fA-F]$/.test(val)) {
-               values[index] = '0' + val;
-             } else {
-               throw new Error(`第${index + 1}个值"${val}"不是有效的十六进制格式(例如, 00, FF, A, 0F)。`);
-             }
-          } else if (val.length === 1) {
-             values[index] = '0' + val; // 自动补零
+          let normalized = val;
+          if (/^0[xX]/.test(normalized)) {
+            normalized = normalized.slice(2);
           }
+          if (!/^[0-9a-fA-F]{1,2}$/.test(normalized)) {
+            throw new Error(`第${index + 1}个值"${val}"不是有效的十六进制格式(例如, 00, FF, A, 0F, 0x2a)。`);
+          }
+          values[index] = normalized.padStart(2, '0');
         });
 
         this.csvData_ = values; // 存储解析后的数据
@@ -293,23 +295,25 @@ Blockly.Blocks['crypto_sbox_16x16'] = {
     reader.onload = (e) => {
       const text = e.target.result;
       try {
-        // 期望CSV数据是逗号分隔的256个十六进制值
-        const values = text.split(',').map(v => v.trim());
+        // 期望CSV数据包含256个十六进制值（支持逗号/换行分隔）
+        const values = String(text)
+          .replace(/\uFEFF/g, '')
+          .split(/[\r\n,]+/)
+          .map(v => v.trim())
+          .filter(v => v.length > 0);
         if (values.length !== 256) {
           throw new Error(`CSV文件应该包含正好256个值，但找到了 ${values.length} 个值`);
         }
         // 验证是否为有效的十六进制值
         values.forEach((val, index) => {
-          if (!/^[0-9a-fA-F]{1,2}$/.test(val)) { // 允许1位或2位十六进制
-             // 尝试补零
-             if (/^[0-9a-fA-F]$/.test(val)) {
-               values[index] = '0' + val;
-             } else {
-               throw new Error(`第${index + 1}个值"${val}"不是有效的十六进制格式(例如, 00, FF, A, 0F)。`);
-             }
-          } else if (val.length === 1) {
-             values[index] = '0' + val; // 自动补零
+          let normalized = val;
+          if (/^0[xX]/.test(normalized)) {
+            normalized = normalized.slice(2);
           }
+          if (!/^[0-9a-fA-F]{1,2}$/.test(normalized)) {
+            throw new Error(`第${index + 1}个值"${val}"不是有效的十六进制格式(例如, 00, FF, A, 0F, 0xd6)。`);
+          }
+          values[index] = normalized.padStart(2, '0');
         });
 
         this.csvData_ = values; // 存储解析后的数据

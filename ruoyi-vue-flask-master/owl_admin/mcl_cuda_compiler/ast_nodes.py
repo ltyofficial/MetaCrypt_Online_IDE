@@ -1,71 +1,72 @@
 # -*- coding: utf-8 -*-
 """
-MCL AST ¶¨Òå
+MCL AST èŠ‚ç‚¹å®šä¹‰
 
-¶¨Òå MCL ÔªÃÜÂëÓïÑÔµÄ³éÏóÓï·¨Ê÷½Úµã¡£
-ÕâĞ©½ÚµãÓÃÓÚ±íÊ¾´Ó Blockly Éú³ÉµÄ Python ´úÂëÖĞÌáÈ¡µÄÃÜÂëËã·¨½á¹¹¡£
+å®šä¹‰ MCL å…ƒå¯†ç è¯­è¨€çš„æŠ½è±¡è¯­æ³•æ ‘èŠ‚ç‚¹ã€‚
+è¿™äº›èŠ‚ç‚¹ç”¨äºè¡¨ç¤ºä» Blockly ç”Ÿæˆçš„ Python ä»£ç ä¸­æå–çš„å¯†ç ç®—æ³•ç»“æ„ã€‚
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Union, Any
+from typing import List, Optional
 from enum import Enum, auto
 
 
 class MCLOpType(Enum):
-    """MCL ²Ù×÷ÀàĞÍ"""
-    # Âß¼­ÔËËã
-    AND = auto()
-    OR = auto()
-    XOR = auto()
-    NOT = auto()
-    AND_XOR = auto()
-    OR_AND = auto()
-    XOR_XOR = auto()
+    """MCL æ“ä½œç±»å‹æšä¸¾"""
     
-    # ÒÆÎ»ÔËËã
-    SHL = auto()      # Âß¼­×óÒÆ
-    SHR = auto()      # Âß¼­ÓÒÒÆ
-    ROTL = auto()     # Ñ­»·×óÒÆ
-    ROTR = auto()     # Ñ­»·ÓÒÒÆ
-    ROTL_XOR = auto() # Ñ­»·×óÒÆºóÒì»ò
-    ROTL_AND = auto() # Ñ­»·×óÒÆºóÓë
+    # é€»è¾‘è¿ç®—
+    AND = auto()       # ä¸
+    OR = auto()        # æˆ–
+    XOR = auto()       # å¼‚æˆ–
+    NOT = auto()       # å–å
+    AND_XOR = auto()   # ä¸åå¼‚æˆ–
+    OR_AND = auto()    # æˆ–åä¸
+    XOR_XOR = auto()   # åŒå¼‚æˆ–
     
-    # SºĞ
-    SBOX = auto()
-    SBOX_4X4 = auto()
+    # ç§»ä½è¿ç®—
+    SHL = auto()       # é€»è¾‘å·¦ç§»
+    SHR = auto()       # é€»è¾‘å³ç§»
+    ROTL = auto()      # å¾ªç¯å·¦ç§»
+    ROTR = auto()      # å¾ªç¯å³ç§»
+    ROTL_XOR = auto()  # å¾ªç¯å·¦ç§»åå¼‚æˆ–
+    ROTL_AND = auto()  # å¾ªç¯å·¦ç§»åä¸
     
-    # ËãÊõ
-    ADD = auto()
-    SUB = auto()
-    MUL_MOD = auto()
+    # Sç›’
+    SBOX = auto()      # Sç›’æŸ¥è¡¨
+    SBOX_4X4 = auto()  # 4x4 Sç›’
     
-    # SM3 ×¨ÓÃ
-    SM3_P0 = auto()
-    SM3_P1 = auto()
-    SM3_FF0 = auto()
-    SM3_FF1 = auto()
-    SM3_GG0 = auto()
-    SM3_GG1 = auto()
+    # ç®—æœ¯è¿ç®—
+    ADD = auto()       # åŠ æ³• (æ¨¡ 2^32)
+    SUB = auto()       # å‡æ³• (æ¨¡ 2^32)
+    MUL_MOD = auto()   # æ¨¡ä¹˜
     
-    # ¿ØÖÆÁ÷
-    FOR = auto()
-    IF = auto()
+    # SM3 ä¸“ç”¨å‡½æ•°
+    SM3_P0 = auto()    # SM3 P0 å˜æ¢
+    SM3_P1 = auto()    # SM3 P1 å˜æ¢
+    SM3_FF0 = auto()   # SM3 FF0 (j < 16)
+    SM3_FF1 = auto()   # SM3 FF1 (j >= 16)
+    SM3_GG0 = auto()   # SM3 GG0 (j < 16)
+    SM3_GG1 = auto()   # SM3 GG1 (j >= 16)
     
-    # ÌØÊâ
-    ASSIGN = auto()
-    RETURN = auto()
-    FUNCTION_CALL = auto()
+    # æ§åˆ¶æµ
+    FOR = auto()       # å¾ªç¯
+    IF = auto()        # æ¡ä»¶
+    
+    # ç‰¹æ®Š
+    ASSIGN = auto()    # èµ‹å€¼
+    RETURN = auto()    # è¿”å›
+    FUNCTION_CALL = auto()  # å‡½æ•°è°ƒç”¨
 
 
 @dataclass
 class MCLNode:
-    """MCL AST »ù´¡½Úµã"""
+    """MCL AST åŸºç¡€èŠ‚ç‚¹"""
     pass
 
 
 @dataclass
 class MCLValue(MCLNode):
-    """Öµ½Úµã£º±äÁ¿»ò³£Á¿"""
+    """å€¼èŠ‚ç‚¹ (å˜é‡æˆ–å¸¸é‡)"""
     name: str
     is_const: bool = False
     const_value: Optional[int] = None
@@ -78,7 +79,7 @@ class MCLValue(MCLNode):
 
 @dataclass
 class MCLBinaryOp(MCLNode):
-    """¶şÔª²Ù×÷½Úµã"""
+    """äºŒå…ƒæ“ä½œèŠ‚ç‚¹"""
     op: MCLOpType
     left: MCLNode
     right: MCLNode
@@ -90,10 +91,10 @@ class MCLBinaryOp(MCLNode):
 
 @dataclass
 class MCLUnaryOp(MCLNode):
-    """Ò»Ôª²Ù×÷½Úµã"""
+    """ä¸€å…ƒæ“ä½œèŠ‚ç‚¹"""
     op: MCLOpType
     operand: MCLNode
-    shift_amount: Optional[int] = None  # ÓÃÓÚÒÆÎ»²Ù×÷
+    shift_amount: Optional[int] = None  # ç”¨äºç§»ä½æ“ä½œ
     result: Optional[MCLValue] = None
     
     def __repr__(self):
@@ -104,7 +105,7 @@ class MCLUnaryOp(MCLNode):
 
 @dataclass
 class MCLTernaryOp(MCLNode):
-    """ÈıÔª²Ù×÷½Úµã£¨Èç SM3 µÄ FF¡¢GG º¯Êı£©"""
+    """ä¸‰å…ƒæ“ä½œèŠ‚ç‚¹ (å¦‚ SM3 çš„ FFã€GG å‡½æ•°)"""
     op: MCLOpType
     a: MCLNode
     b: MCLNode
@@ -117,7 +118,7 @@ class MCLTernaryOp(MCLNode):
 
 @dataclass
 class MCLAssignment(MCLNode):
-    """¸³Öµ½Úµã"""
+    """èµ‹å€¼èŠ‚ç‚¹"""
     target: MCLValue
     value: MCLNode
     
@@ -127,7 +128,7 @@ class MCLAssignment(MCLNode):
 
 @dataclass
 class MCLSboxLookup(MCLNode):
-    """SºĞ²é±í½Úµã"""
+    """Sç›’æŸ¥è¡¨èŠ‚ç‚¹"""
     sbox_name: str
     index: MCLNode
     result: Optional[MCLValue] = None
@@ -138,30 +139,30 @@ class MCLSboxLookup(MCLNode):
 
 @dataclass
 class MCLForLoop(MCLNode):
-    """Ñ­»·½Úµã"""
+    """å¾ªç¯èŠ‚ç‚¹"""
     var: str
     start: int
     end: int
     body: List[MCLNode] = field(default_factory=list)
     
     def __repr__(self):
-        return f"For({self.var} in {self.start}..{self.end}, body={len(self.body)} stmts)"
+        return f"For({self.var} in {self.start}..{self.end})"
 
 
 @dataclass
 class MCLIfStmt(MCLNode):
-    """Ìõ¼şÓï¾ä½Úµã"""
+    """æ¡ä»¶è¯­å¥èŠ‚ç‚¹"""
     condition: MCLNode
     then_body: List[MCLNode] = field(default_factory=list)
     else_body: List[MCLNode] = field(default_factory=list)
     
     def __repr__(self):
-        return f"If(cond={self.condition}, then={len(self.then_body)}, else={len(self.else_body)})"
+        return f"If(then={len(self.then_body)}, else={len(self.else_body)})"
 
 
 @dataclass
 class MCLFunctionDef(MCLNode):
-    """º¯Êı¶¨Òå½Úµã"""
+    """å‡½æ•°å®šä¹‰èŠ‚ç‚¹"""
     name: str
     params: List[str] = field(default_factory=list)
     body: List[MCLNode] = field(default_factory=list)
@@ -173,18 +174,18 @@ class MCLFunctionDef(MCLNode):
 
 @dataclass
 class MCLFunctionCall(MCLNode):
-    """º¯Êıµ÷ÓÃ½Úµã"""
+    """å‡½æ•°è°ƒç”¨èŠ‚ç‚¹"""
     name: str
     args: List[MCLNode] = field(default_factory=list)
     result: Optional[MCLValue] = None
     
     def __repr__(self):
-        return f"Call({self.name}({', '.join(str(a) for a in self.args)}))"
+        return f"Call({self.name})"
 
 
 @dataclass
 class MCLReturn(MCLNode):
-    """·µ»ØÓï¾ä½Úµã"""
+    """è¿”å›è¯­å¥èŠ‚ç‚¹"""
     value: MCLNode
     
     def __repr__(self):
@@ -193,7 +194,7 @@ class MCLReturn(MCLNode):
 
 @dataclass
 class MCLArrayAccess(MCLNode):
-    """Êı×é·ÃÎÊ½Úµã"""
+    """æ•°ç»„è®¿é—®èŠ‚ç‚¹"""
     array: str
     index: MCLNode
     
@@ -203,7 +204,7 @@ class MCLArrayAccess(MCLNode):
 
 @dataclass
 class MCLArrayDef(MCLNode):
-    """Êı×é¶¨Òå½Úµã£¨Èç SºĞ£©"""
+    """æ•°ç»„å®šä¹‰èŠ‚ç‚¹ (å¦‚ Sç›’)"""
     name: str
     size: int
     values: List[int] = field(default_factory=list)
@@ -214,68 +215,25 @@ class MCLArrayDef(MCLNode):
 
 @dataclass
 class MCLProgram(MCLNode):
-    """MCL ³ÌĞò½Úµã£¨¶¥²ã£©"""
+    """MCL ç¨‹åºèŠ‚ç‚¹ (é¡¶å±‚)"""
     name: str
     arrays: List[MCLArrayDef] = field(default_factory=list)
     functions: List[MCLFunctionDef] = field(default_factory=list)
     main_function: Optional[str] = None
     
     def __repr__(self):
-        return f"Program({self.name}, arrays={len(self.arrays)}, funcs={len(self.functions)})"
+        return f"Program({self.name}, funcs={len(self.functions)})"
 
 
-# ²Ù×÷·ûµ½ CUDA º¯ÊıÃûµÄÓ³Éä
+# æ“ä½œç¬¦åˆ° CUDA å‡½æ•°åçš„æ˜ å°„
 OP_TO_CUDA_FUNC = {
     MCLOpType.AND: 'mcl_and',
     MCLOpType.OR: 'mcl_or',
     MCLOpType.XOR: 'mcl_xor',
     MCLOpType.NOT: 'mcl_not',
-    MCLOpType.AND_XOR: 'mcl_and_xor',
-    MCLOpType.OR_AND: 'mcl_or_and',
-    MCLOpType.XOR_XOR: 'mcl_xor_xor',
-    MCLOpType.SHL: 'mcl_shl',
-    MCLOpType.SHR: 'mcl_shr',
     MCLOpType.ROTL: 'mcl_rotl',
     MCLOpType.ROTR: 'mcl_rotr',
-    MCLOpType.ROTL_XOR: 'mcl_rotl_xor',
-    MCLOpType.ROTL_AND: 'mcl_rotl_and',
-    MCLOpType.SBOX: 'mcl_sbox_lookup',
-    MCLOpType.SBOX_4X4: 'mcl_sbox_4x4',
     MCLOpType.ADD: 'mcl_add',
-    MCLOpType.SUB: 'mcl_sub',
-    MCLOpType.MUL_MOD: 'mcl_mul_mod',
     MCLOpType.SM3_P0: 'mcl_sm3_p0',
     MCLOpType.SM3_P1: 'mcl_sm3_p1',
-    MCLOpType.SM3_FF0: 'mcl_sm3_ff0',
-    MCLOpType.SM3_FF1: 'mcl_sm3_ff1',
-    MCLOpType.SM3_GG0: 'mcl_sm3_gg0',
-    MCLOpType.SM3_GG1: 'mcl_sm3_gg1',
-}
-
-# CUDA º¯ÊıÃûµ½ĞèÒªµÄ primitive Ãû³Æ
-CUDA_FUNC_TO_PRIMITIVE = {
-    'mcl_and': 'and',
-    'mcl_or': 'or',
-    'mcl_xor': 'xor',
-    'mcl_not': 'not',
-    'mcl_and_xor': 'and_xor',
-    'mcl_or_and': 'or_and',
-    'mcl_xor_xor': 'xor_xor',
-    'mcl_shl': 'shl',
-    'mcl_shr': 'shr',
-    'mcl_rotl': 'rotl',
-    'mcl_rotr': 'rotr',
-    'mcl_rotl_xor': 'rotl_xor',
-    'mcl_rotl_and': 'rotl_and',
-    'mcl_sbox_lookup': 'sbox',
-    'mcl_sbox_4x4': 'sbox_4x4',
-    'mcl_add': 'add',
-    'mcl_sub': 'sub',
-    'mcl_mul_mod': 'mul_mod',
-    'mcl_sm3_p0': 'sm3_p0',
-    'mcl_sm3_p1': 'sm3_p1',
-    'mcl_sm3_ff0': 'sm3_ff0',
-    'mcl_sm3_ff1': 'sm3_ff1',
-    'mcl_sm3_gg0': 'sm3_gg0',
-    'mcl_sm3_gg1': 'sm3_gg1',
 }

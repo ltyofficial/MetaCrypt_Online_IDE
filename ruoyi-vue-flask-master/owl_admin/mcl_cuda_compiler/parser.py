@@ -1,26 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-Python ´úÂë½âÎöÆ÷
+Python ä»£ç è§£æå™¨
 
-½« Blockly Éú³ÉµÄ Python ´úÂë½âÎöÎª MCL AST¡£
-ÕâÊÇ MCL CUDA ±àÒëÆ÷µÄÇ°¶Ë¡£
+å°† Blockly ç”Ÿæˆçš„ Python ä»£ç è§£æä¸º MCL ASTã€‚
+è¿™æ˜¯ MCL CUDA ç¼–è¯‘å™¨çš„å‰ç«¯ã€‚
 
-½âÎö²ßÂÔ£º
-1. Ê¹ÓÃ Python ast Ä£¿é½âÎöÔ´´úÂë
-2. Ê¶±ğÃÜÂëÑ§²Ù×÷Ä£Ê½£¨ÈçÑ­»·×óÒÆ¡¢Òì»òµÈ£©
-3. ¹¹½¨ MCL AST
+è§£æç­–ç•¥:
+1. ä½¿ç”¨ Python ast æ¨¡å—è§£ææºä»£ç 
+2. è¯†åˆ«å¯†ç å­¦æ“ä½œæ¨¡å¼ (å¦‚å¾ªç¯ç§»ä½ã€å¼‚æˆ–)
+3. æ„å»º MCL AST
 
-Ö§³ÖµÄÄ£Ê½£º
-- ¸³ÖµÓï¾ä: x = a ^ b
-- Ñ­»·×óÒÆ: x = ((a << n) | (a >> (32 - n))) & 0xFFFFFFFF
-- SºĞ²é±í: x = sbox[i]
-- Ñ­»·: for i in range(n)
-- Ìõ¼ş: if j < 16
+æ”¯æŒçš„æ¨¡å¼:
+- èµ‹å€¼: x = a ^ b
+- å¾ªç¯å·¦ç§»: x = ((a << n) | (a >> (32 - n))) & 0xFFFFFFFF
+- Sç›’æŸ¥è¡¨: x = sbox[i]
+- å¾ªç¯: for i in range(n)
+- æ¡ä»¶: if j < 16
 """
 
 import ast
-import re
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Tuple
+
 from .ast_nodes import (
     MCLNode, MCLValue, MCLBinaryOp, MCLUnaryOp, MCLTernaryOp,
     MCLAssignment, MCLSboxLookup, MCLForLoop, MCLIfStmt,
@@ -30,26 +30,26 @@ from .ast_nodes import (
 
 
 class MCLPatternMatcher:
-    """Ê¶±ğÃÜÂëÑ§²Ù×÷Ä£Ê½"""
+    """è¯†åˆ«å¯†ç å­¦æ“ä½œæ¨¡å¼"""
     
     @staticmethod
     def is_rotl_pattern(node: ast.BinOp) -> Optional[Tuple[str, int]]:
         """
-        Ê¶±ğÑ­»·×óÒÆÄ£Ê½:
+        è¯†åˆ«å¾ªç¯å·¦ç§»æ¨¡å¼:
         ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
         
-        ·µ»Ø (±äÁ¿Ãû, ÒÆÎ»Á¿) »ò None
+        è¿”å› (å˜é‡å, ç§»ä½é‡) æˆ– None
         """
-        # ¼ì²éÊÇ·ñÊÇ & 0xFFFFFFFF
+        # æ£€æŸ¥æ˜¯å¦æ˜¯ & 0xFFFFFFFF
         if not isinstance(node.op, ast.BitAnd):
             return None
         
-        # ×ó±ßÓ¦¸ÃÊÇ (x << n) | (x >> (32-n))
+        # å·¦è¾¹åº”è¯¥æ˜¯ (x << n) | (x >> (32-n))
         left = node.left
         if not isinstance(left, ast.BinOp) or not isinstance(left.op, ast.BitOr):
             return None
         
-        # ½âÎö (x << n) | (x >> (32-n))
+        # è§£æ (x << n) | (x >> (32-n))
         shl_part = left.left
         shr_part = left.right
         
@@ -58,7 +58,7 @@ class MCLPatternMatcher:
         if not isinstance(shr_part, ast.BinOp) or not isinstance(shr_part.op, ast.RShift):
             return None
         
-        # »ñÈ¡±äÁ¿ÃûºÍÒÆÎ»Á¿
+        # è·å–å˜é‡åå’Œç§»ä½é‡
         var_name = None
         shift_amount = None
         
@@ -70,26 +70,10 @@ class MCLPatternMatcher:
         if var_name and shift_amount:
             return (var_name, shift_amount)
         return None
-    
-    @staticmethod
-    def is_rotl_xor_pattern(node: ast.BinOp) -> Optional[Tuple[str, int]]:
-        """
-        Ê¶±ğ x ^ ROTL(x, n) Ä£Ê½
-        """
-        if not isinstance(node.op, ast.BitXor):
-            return None
-        
-        # ×ó±ßÊÇ x£¬ÓÒ±ßÊÇ ROTL(x, n)
-        if isinstance(node.left, ast.Name) and isinstance(node.right, ast.BinOp):
-            rotl_result = MCLPatternMatcher.is_rotl_pattern(node.right)
-            if rotl_result and rotl_result[0] == node.left.id:
-                return rotl_result
-        
-        return None
 
 
 class PythonToMCLParser:
-    """½« Python ´úÂë½âÎöÎª MCL AST"""
+    """å°† Python ä»£ç è§£æä¸º MCL AST"""
     
     def __init__(self):
         self.variables: Dict[str, MCLValue] = {}
@@ -98,7 +82,7 @@ class PythonToMCLParser:
         self.current_function: Optional[str] = None
     
     def parse(self, python_code: str, main_func: str = 'generate') -> MCLProgram:
-        """½âÎö Python ´úÂë£¬·µ»Ø MCL ³ÌĞò"""
+        """è§£æ Python ä»£ç ï¼Œè¿”å› MCL ç¨‹åº"""
         tree = ast.parse(python_code)
         
         program = MCLProgram(
@@ -106,14 +90,14 @@ class PythonToMCLParser:
             main_function=main_func
         )
         
-        # ±éÀú¶¥²ãÓï¾ä
+        # éå†é¡¶å±‚è¯­å¥
         for node in tree.body:
             if isinstance(node, ast.FunctionDef):
                 func = self._parse_function(node)
                 if func:
                     program.functions.append(func)
             elif isinstance(node, ast.Assign):
-                # ¶¥²ã¸³Öµ£¨¿ÉÄÜÊÇ SºĞ¶¨Òå£©
+                # é¡¶å±‚èµ‹å€¼ (å¯èƒ½æ˜¯ Sç›’å®šä¹‰)
                 array_def = self._try_parse_array_def(node)
                 if array_def:
                     program.arrays.append(array_def)
@@ -121,7 +105,7 @@ class PythonToMCLParser:
         return program
     
     def _parse_function(self, node: ast.FunctionDef) -> Optional[MCLFunctionDef]:
-        """½âÎöº¯Êı¶¨Òå"""
+        """è§£æå‡½æ•°å®šä¹‰"""
         func = MCLFunctionDef(
             name=node.name,
             params=[arg.arg for arg in node.args.args]
@@ -137,7 +121,7 @@ class PythonToMCLParser:
         return func
     
     def _parse_statement(self, node: ast.stmt) -> List[MCLNode]:
-        """½âÎöÓï¾ä"""
+        """è§£æè¯­å¥"""
         if isinstance(node, ast.Assign):
             return self._parse_assignment(node)
         elif isinstance(node, ast.For):
@@ -147,18 +131,16 @@ class PythonToMCLParser:
         elif isinstance(node, ast.Return):
             return [self._parse_return(node)]
         elif isinstance(node, ast.Expr):
-            # ±í´ïÊ½Óï¾ä£¨Èçº¯Êıµ÷ÓÃ£©
             expr = self._parse_expression(node.value)
             if expr:
                 return [expr]
         elif isinstance(node, ast.AugAssign):
-            # ÔöÁ¿¸³Öµ: x += y
             return self._parse_aug_assign(node)
         
         return []
     
     def _parse_assignment(self, node: ast.Assign) -> List[MCLNode]:
-        """½âÎö¸³ÖµÓï¾ä"""
+        """è§£æèµ‹å€¼è¯­å¥"""
         if len(node.targets) != 1:
             return []
         
@@ -166,7 +148,6 @@ class PythonToMCLParser:
         if isinstance(target, ast.Name):
             target_var = MCLValue(name=target.id)
         elif isinstance(target, ast.Subscript):
-            # Êı×é¸³Öµ
             target_var = self._parse_subscript_target(target)
         else:
             return []
@@ -177,7 +158,7 @@ class PythonToMCLParser:
         return []
     
     def _parse_aug_assign(self, node: ast.AugAssign) -> List[MCLNode]:
-        """½âÎöÔöÁ¿¸³Öµ: x ^= y, x &= y µÈ"""
+        """è§£æå¢é‡èµ‹å€¼: x ^= y, x &= y ç­‰"""
         if not isinstance(node.target, ast.Name):
             return []
         
@@ -194,17 +175,12 @@ class PythonToMCLParser:
         
         op_type = op_map.get(type(node.op))
         if op_type and right:
-            binary_op = MCLBinaryOp(
-                op=op_type,
-                left=target,
-                right=right,
-                result=target
-            )
+            binary_op = MCLBinaryOp(op=op_type, left=target, right=right)
             return [MCLAssignment(target=target, value=binary_op)]
         return []
     
     def _parse_expression(self, node: ast.expr) -> Optional[MCLNode]:
-        """½âÎö±í´ïÊ½"""
+        """è§£æè¡¨è¾¾å¼"""
         if isinstance(node, ast.BinOp):
             return self._parse_binary_op(node)
         elif isinstance(node, ast.UnaryOp):
@@ -221,8 +197,8 @@ class PythonToMCLParser:
         return None
     
     def _parse_binary_op(self, node: ast.BinOp) -> Optional[MCLNode]:
-        """½âÎö¶şÔª²Ù×÷"""
-        # Ê×ÏÈ¼ì²éÊÇ·ñÊÇÌØÊâÄ£Ê½£¨ÈçÑ­»·×óÒÆ£©
+        """è§£æäºŒå…ƒæ“ä½œ"""
+        # é¦–å…ˆæ£€æŸ¥ç‰¹æ®Šæ¨¡å¼ (å¦‚å¾ªç¯ç§»ä½)
         rotl_result = MCLPatternMatcher.is_rotl_pattern(node)
         if rotl_result:
             var_name, shift_amount = rotl_result
@@ -232,17 +208,7 @@ class PythonToMCLParser:
                 shift_amount=shift_amount
             )
         
-        # ¼ì²éÊÇ·ñÊÇ x ^ ROTL(x, n) Ä£Ê½
-        rotl_xor_result = MCLPatternMatcher.is_rotl_xor_pattern(node)
-        if rotl_xor_result:
-            var_name, shift_amount = rotl_xor_result
-            return MCLUnaryOp(
-                op=MCLOpType.ROTL_XOR,
-                operand=MCLValue(name=var_name),
-                shift_amount=shift_amount
-            )
-        
-        # ÆÕÍ¨¶şÔª²Ù×÷
+        # æ™®é€šäºŒå…ƒæ“ä½œ
         op_map = {
             ast.BitXor: MCLOpType.XOR,
             ast.BitAnd: MCLOpType.AND,
@@ -263,7 +229,7 @@ class PythonToMCLParser:
         return None
     
     def _parse_unary_op(self, node: ast.UnaryOp) -> Optional[MCLNode]:
-        """½âÎöÒ»Ôª²Ù×÷"""
+        """è§£æä¸€å…ƒæ“ä½œ"""
         if isinstance(node.op, ast.Invert):  # ~x
             operand = self._parse_expression(node.operand)
             if operand:
@@ -271,43 +237,37 @@ class PythonToMCLParser:
         return None
     
     def _parse_subscript(self, node: ast.Subscript) -> Optional[MCLNode]:
-        """½âÎöÏÂ±ê·ÃÎÊ£¨Èç sbox[x]£©"""
+        """è§£æä¸‹æ ‡è®¿é—® (å¦‚ sbox[x])"""
         if isinstance(node.value, ast.Name):
             array_name = node.value.id
             index = self._parse_expression(node.slice)
             if index:
-                # ¼ì²éÊÇ·ñÊÇ SºĞ·ÃÎÊ
-                if 'sbox' in array_name.lower() or 's_box' in array_name.lower():
+                if 'sbox' in array_name.lower():
                     return MCLSboxLookup(sbox_name=array_name, index=index)
                 else:
                     return MCLArrayAccess(array=array_name, index=index)
         return None
     
-    def _parse_subscript_target(self, node: ast.Subscript) -> MCLValue:
-        """½âÎöÏÂ±ê¸³ÖµÄ¿±ê"""
+    def _parse_subscript_target(self, node: ast.Subscript) -> Optional[MCLValue]:
+        """è§£æä¸‹æ ‡èµ‹å€¼ç›®æ ‡"""
         if isinstance(node.value, ast.Name):
-            return MCLValue(name=f"{node.value.id}_elem")
-        return MCLValue(name="unknown")
+            return MCLValue(name=f"{node.value.id}_subscript")
+        return None
     
     def _parse_call(self, node: ast.Call) -> Optional[MCLNode]:
-        """½âÎöº¯Êıµ÷ÓÃ"""
+        """è§£æå‡½æ•°è°ƒç”¨"""
         if isinstance(node.func, ast.Name):
             func_name = node.func.id
-            args = [self._parse_expression(arg) for arg in node.args]
+            args = [self._parse_expression(a) for a in node.args]
             args = [a for a in args if a is not None]
-            
-            # ¼ì²éÊÇ·ñÊÇÄÚÖÃº¯Êı
-            if func_name == 'range':
-                return None  # range ÔÚ for Ñ­»·ÖĞ´¦Àí
-            
             return MCLFunctionCall(name=func_name, args=args)
-        
         return None
     
     def _parse_for_loop(self, node: ast.For) -> MCLForLoop:
-        """½âÎö for Ñ­»·"""
-        var = node.target.id if isinstance(node.target, ast.Name) else 'i'
+        """è§£æ for å¾ªç¯"""
+        var = node.target.id if isinstance(node.target, ast.Name) else "i"
         
+        # è§£æ range(start, end)
         start, end = 0, 0
         if isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Name):
             if node.iter.func.id == 'range':
@@ -329,7 +289,7 @@ class PythonToMCLParser:
         return loop
     
     def _parse_if_stmt(self, node: ast.If) -> MCLIfStmt:
-        """½âÎö if Óï¾ä"""
+        """è§£æ if è¯­å¥"""
         condition = self._parse_expression(node.test)
         
         if_stmt = MCLIfStmt(condition=condition)
@@ -343,12 +303,12 @@ class PythonToMCLParser:
         return if_stmt
     
     def _parse_return(self, node: ast.Return) -> MCLReturn:
-        """½âÎö return Óï¾ä"""
-        value = self._parse_expression(node.value) if node.value else MCLValue(name="None", is_const=True)
+        """è§£æ return è¯­å¥"""
+        value = self._parse_expression(node.value) if node.value else MCLValue(name="0", is_const=True, const_value=0)
         return MCLReturn(value=value)
     
     def _try_parse_array_def(self, node: ast.Assign) -> Optional[MCLArrayDef]:
-        """³¢ÊÔ½âÎöÊı×é¶¨Òå£¨Èç SºĞ£©"""
+        """å°è¯•è§£ææ•°ç»„å®šä¹‰ (å¦‚ Sç›’)"""
         if len(node.targets) != 1:
             return None
         
@@ -356,23 +316,24 @@ class PythonToMCLParser:
         if not isinstance(target, ast.Name):
             return None
         
-        name = target.id
-        
-        # ¼ì²éÊÇ·ñÊÇÁĞ±í×ÖÃæÁ¿
-        if isinstance(node.value, ast.List):
+        # æ£€æŸ¥æ˜¯å¦æ˜¯åˆ—è¡¨æˆ–å…ƒç»„
+        if isinstance(node.value, (ast.List, ast.Tuple)):
             values = []
             for elt in node.value.elts:
                 if isinstance(elt, ast.Constant):
                     values.append(elt.value)
-                else:
-                    return None  # ²»ÊÇ¼òµ¥³£Á¿ÁĞ±í
             
-            return MCLArrayDef(name=name, size=len(values), values=values)
+            if values:
+                return MCLArrayDef(
+                    name=target.id,
+                    size=len(values),
+                    values=values
+                )
         
         return None
 
 
 def parse_python_to_mcl(python_code: str, main_func: str = 'generate') -> MCLProgram:
-    """±ã½İº¯Êı£º½âÎö Python ´úÂëÎª MCL ³ÌĞò"""
+    """ä¾¿æ·å‡½æ•°: å°† Python ä»£ç è§£æä¸º MCL ç¨‹åº"""
     parser = PythonToMCLParser()
     return parser.parse(python_code, main_func)

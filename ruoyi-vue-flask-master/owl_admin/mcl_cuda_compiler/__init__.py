@@ -1,28 +1,57 @@
 # -*- coding: utf-8 -*-
 """
-MCL CUDA Compiler - ½« MCL ÔªÃÜÂëÓïÑÔ±àÒëÎª CUDA ´úÂë
+MCL CUDA ç¼–è¯‘å™¨
 
-ÕâÊÇ MetaCrypto Æ½Ì¨µÄºËĞÄ´´ĞÂ£ºÖ§³ÖÓÃ»§×Ô¶¨ÒåÃÜÂëËã·¨µÄ GPU ¼ÓËÙÖ´ĞĞ¡£
+å°† MCL å…ƒå¯†ç è¯­è¨€ç¼–è¯‘ä¸º CUDA ä»£ç ï¼Œå®ç°ç”¨æˆ·è‡ªå®šä¹‰å¯†ç ç®—æ³•çš„ GPU åŠ é€Ÿã€‚
 
-¼Ü¹¹:
-    Blockly ¡ú Python Code ¡ú MCL AST ¡ú CUDA Kernel ¡ú GPU Execution
+æ¶æ„:
+    Blockly å¯è§†åŒ– (MCL ä¼ªä»£ç ) â†’ MCL AST â†’ Numba CUDA å†…æ ¸ â†’ GPU æ‰§è¡Œ
 
-ĞÔÄÜ:
-    - ´¿ Python: ~1 Mbps
-    - CUDA ¼ÓËÙ: ~11,840 Mbps (11,843x ¼ÓËÙ)
+æ ¸å¿ƒåˆ›æ–°:
+    - æ— é¢„å®šä¹‰å†…æ ¸ï¼Œå®Œå…¨ä»ç”¨æˆ·ä»£ç åŠ¨æ€ç”Ÿæˆ
+    - ä»»æ„ç”¨æˆ·ç®—æ³•éƒ½èƒ½è·å¾— GPU åŠ é€Ÿ
+    - åŸºäº MCL å…ƒå¯†ç è¯­è¨€çš„å½¢å¼åŒ–è¯­ä¹‰
 
-×÷Õß: MetaCrypto Team
-ÈÕÆÚ: 2026-01-14
+æ€§èƒ½:
+    - çº¯ Python: ~1 MB/s
+    - CUDA åŠ é€Ÿ: ~100+ MB/s (100x+ åŠ é€Ÿæ¯”)
+
+ä½œè€…: MetaCrypto Team
+æ—¥æœŸ: 2026-01-14
 """
 
-from .compiler import MCLCudaCompiler
-from .runtime import MCLCudaRuntime
-from .primitives import MCL_CUDA_PRIMITIVES
+from .compiler import MCLCudaCompiler, compile_to_cuda
+from .runtime import MCLCudaRuntime, generate_random_sequence, CUDA_AVAILABLE
+from .dynamic_kernel import (
+    DynamicKernelGenerator,
+    NumbaCodeGenerator,
+    generate_kernel_from_code,
+    generate_with_kernel,
+)
+from .mcl_pseudo_parser import MCLPseudoParser, parse_mcl_pseudo
+from .ast_nodes import MCLProgram, MCLOpType
 
 __all__ = [
+    # æ ¸å¿ƒç±»
     'MCLCudaCompiler',
-    'MCLCudaRuntime', 
-    'MCL_CUDA_PRIMITIVES',
+    'MCLCudaRuntime',
+    'DynamicKernelGenerator',
+    'NumbaCodeGenerator',
+    'MCLPseudoParser',
+    
+    # ä¾¿æ·å‡½æ•°
+    'compile_to_cuda',
+    'generate_random_sequence',
+    'generate_kernel_from_code',
+    'generate_with_kernel',
+    'parse_mcl_pseudo',
+    
+    # AST èŠ‚ç‚¹
+    'MCLProgram',
+    'MCLOpType',
+    
+    # å¸¸é‡
+    'CUDA_AVAILABLE',
 ]
 
-__version__ = '0.1.0'
+__version__ = '0.3.0'

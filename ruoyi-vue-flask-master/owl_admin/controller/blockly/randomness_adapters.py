@@ -1,10 +1,16 @@
 # -*- coding: utf-8 -*-
 
-"""原语直通适配器：直接调用用户提供的生成函数，不做额外扩展。"""
+"""
+随机序列生成适配器
+
+提供多种方式生成随机序列：
+1. raw_generate: 直接调用用户原语函数（CPU）
+2. gpu_generate: 使用 MCL CUDA Compiler 加速（GPU）
+"""
 
 import math
 import inspect
-from typing import Callable, List
+from typing import Callable, List, Optional
 
 
 def _to_bytes(data) -> bytes:
@@ -47,3 +53,75 @@ def raw_generate(primitive_func: Callable[..., bytes], seed: bytes, n_bits: int,
             raise ValueError('原语返回长度不足，无法用于随机性评估')
         out_list.append(bytes(data[:n_bytes]))
     return out_list
+
+
+def gpu_generate(mcl_code: str, main_func: str, seed: bytes, n_bits: int, m_seq: int) -> List[bytes]:
+    """
+    使用 MCL CUDA Compiler 进行 GPU 加速生成
+    
+    参数:
+        mcl_code: 前端生成的 MCL 伪代码（包含密码算法）
+        main_func: 主生成函数名（如 'generate', 'sm3_hash' 等）
+        seed: 随机种子
+        n_bits: 每序列的位数
+        m_seq: 生成的序列数量
+    
+    返回:
+        生成的字节序列列表
+    
+    说明:
+        - 使用 CTR 模式并行：output[i] = UserHash(seed || counter + i)
+        - 每个 GPU 线程独立计算一个输出块
+        - 相比纯 CPU 可达 100x+ 加速
+    """
+    try:
+        from owl_admin.mcl_cuda_compiler import generate_random_sequence, CUDA_AVAILABLE
+    except ImportError as e:
+        raise ImportError(f'MCL CUDA Compiler 模块未安装: {e}')
+    
+    if not CUDA_AVAILABLE:
+        raise RuntimeError('CUDA 不可用，请检查 GPU 驱动和 Numba 安装')
+    
+    n_bytes = math.ceil(n_bits / 8)
+    out_list: List[bytes] = []
+    
+    for seq_idx in range(m_seq):
+        # 每个序列使用不同的种子派生
+        # 格式: seed || seq_index (4 bytes, big-endian)
+        seq_seed = seed + seq_idx.to_bytes(4, 'big')
+        
+        # 调用 MCL CUDA Compiler 生成
+        result = generate_random_sequence(
+            mcl_code=mcl_code,
+            seed=seq_seed,
+            n_bits=n_bits,
+            use_gpu=True
+        )
+        
+        if len(result) < n_bytes:
+            raise ValueError(f'GPU 生成长度不足: 期望 {n_bytes}，实际 {len(result)}')
+        
+        out_list.append(bytes(result[:n_bytes]))
+    
+    return out_list
+
+
+def is_gpu_available() -> bool:
+    """检查 GPU 加速是否可用"""
+    try:
+        from owl_admin.mcl_cuda_compiler import CUDA_AVAILABLE
+        return CUDA_AVAILABLE
+    except ImportError:
+        return False
+
+
+def get_gpu_info() -> Optional[dict]:
+    """获取 GPU 设备信息"""
+    try:
+        from owl_admin.mcl_cuda_compiler import MCLCudaRuntime
+        runtime = MCLCudaRuntime()
+        if runtime.is_available():
+            return runtime.get_device_info()
+        return None
+    except Exception:
+        return None

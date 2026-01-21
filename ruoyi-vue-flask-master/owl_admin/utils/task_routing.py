@@ -68,10 +68,14 @@ def get_cpu_queues() -> list:
 QUEUE_RANDOMNESS_LEGACY = 'randomness'
 
 
-def is_legacy_mode() -> bool:
-    """Check if running in legacy single-queue mode"""
+def is_distributed_mode() -> bool:
+    """
+    Check if running in distributed multi-queue mode.
+    Default is legacy (single-queue) mode for backward compatibility.
+    Set CELERY_DISTRIBUTED_QUEUES=1 to enable multi-queue routing.
+    """
     import os
-    return os.environ.get('CELERY_LEGACY_QUEUE', '').lower() in ('1', 'true', 'yes')
+    return os.environ.get('CELERY_DISTRIBUTED_QUEUES', '').lower() in ('1', 'true', 'yes')
 
 
 def route_task(n_bits: int, m_seq: int = 1) -> str:
@@ -85,7 +89,9 @@ def route_task(n_bits: int, m_seq: int = 1) -> str:
     Returns:
         str: Target queue name
     """
-    if is_legacy_mode():
+    # 默认使用 legacy 单队列模式（randomness）
+    # 只有显式设置 CELERY_DISTRIBUTED_QUEUES=1 才启用多队列路由
+    if not is_distributed_mode():
         return QUEUE_RANDOMNESS_LEGACY
     
     queue, _ = route_randomness_task(n_bits, m_seq)
