@@ -764,12 +764,12 @@ def blockly_randomness_reproduce(dto: ReproduceBody) -> AjaxResponse:
         
         # 构建 AdapterRunBody
         reproduce_dto = AdapterRunBody(
-            project_id=project_id,
+            projectId=project_id,
             primitive=primitive,
-            seed_hex=seed_hex,
-            n_bits=n_bits,
-            m_seq=m_seq,
-            use_gpu=False  # 复现默认使用 CPU 以确保一致性
+            seedHex=seed_hex,
+            nBits=n_bits,
+            mSeq=m_seq,
+            useGpu=False  # 复现默认使用 CPU 以确保一致性
         )
         
         # 4. 提交任务（纯 Celery 模式）
