@@ -22,6 +22,7 @@ from .ast_nodes import (
     MCLOpType,
     MCLProgram,
     MCLReturn,
+    MCLSboxLookup,
     MCLUnaryOp,
     MCLValue,
     MCLForLoop,
@@ -33,6 +34,7 @@ class MCLPseudoParser:
 
     def __init__(self) -> None:
         self._lines: List[str] = []
+        self._pending_stmts: List[MCLNode] = []
 
     def parse(self, mcl_code: str, main_func: str = "generate") -> MCLProgram:
         self._lines = self._preprocess(mcl_code)
@@ -71,6 +73,37 @@ class MCLPseudoParser:
             return outside_statements
 
         for line in self._lines:
+            # S-box 定义: DEFINE SBOX: SBOX_NxN[val, ...] 或 DEFINE SBOX: [val, ...]
+            if line.startswith("DEFINE SBOX:"):
+                array_def = self._parse_sbox_def(line)
+                if array_def:
+                    program.arrays.append(array_def)
+                continue
+
+            # 输出字宽指令: OUTPUT_WORDS N
+            if line.startswith("OUTPUT_WORDS"):
+                parts = line.split()
+                if len(parts) >= 2:
+                    try:
+                        program.output_words = int(parts[1])
+                    except ValueError:
+                        pass
+                continue
+
+            # 外部数组参数: PARAM_ARRAY name SIZE n TYPE type
+            if line.startswith("PARAM_ARRAY"):
+                m = re.match(
+                    r"PARAM_ARRAY\s+([A-Za-z0-9_]+)\s+SIZE\s+(\d+)(?:\s+TYPE\s+(\w+))?",
+                    line,
+                )
+                if m:
+                    arr = MCLArrayDef(
+                        name=m.group(1),
+                        size=int(m.group(2)),
+                    )
+                    program.param_arrays.append(arr)
+                continue
+
             # 函数定义
             if line.startswith("DEFINE FUNCTION"):
                 func = self._parse_function_def(line)
@@ -138,6 +171,10 @@ class MCLPseudoParser:
             stmt = self._parse_statement(line)
             if stmt:
                 body.append(stmt)
+            # SM4_SBOX_SUBSTITUTE 等展开为多条语句，追加缓存的后续语句
+            if self._pending_stmts:
+                body.extend(self._pending_stmts)
+                self._pending_stmts = []
 
         # GPU 加速只需要用户定义的简单函数（如 P1）
         # 忽略函数外部的复杂语句（如 SM3_PAD, PARTITION, FOR 循环等）
@@ -172,6 +209,16 @@ class MCLPseudoParser:
                 program.functions.insert(0, wrapper_func)
                 program.main_function = wrapper_name
         # 注意：如果已有用户定义的函数，外部语句会被忽略（无法在 GPU 执行）
+
+        # 自动注入 SM4 标准 S-box：当代码中使用了 SM4_SBOX_SUBSTITUTE 但未
+        # 显式定义 sbox 数组时，自动添加 SM4 标准 S-box (GB/T 32907-2016)
+        sbox_names = {a.name for a in program.arrays}
+        has_sm4_substitute = any("SM4_SBOX_SUBSTITUTE" in line for line in self._lines)
+        if has_sm4_substitute and "sbox" not in sbox_names:
+            from .sm4_utils import SM4_SBOX
+            program.arrays.insert(0, MCLArrayDef(
+                name="sbox", size=len(SM4_SBOX), values=list(SM4_SBOX),
+            ))
 
         return program
 
@@ -211,10 +258,136 @@ class MCLPseudoParser:
         # BY 暂不用于 AST，保持与原接口兼容
         return MCLForLoop(var=var, start=start, end=end)
 
+    def _parse_sbox_def(self, line: str) -> Optional[MCLArrayDef]:
+        """解析 S-box 定义语句
+
+        支持格式:
+          DEFINE SBOX: SBOX_16x16[0xD6, 0x90, ...]
+          DEFINE SBOX: [0xD6, 0x90, ...]
+          DEFINE SBOX: SM4_SBOX[0xD6, ...]
+        """
+        content = line[len("DEFINE SBOX:"):].strip()
+
+        # 提取可选的名称前缀和数组内容
+        name = "sbox"
+        m = re.match(r"([A-Za-z0-9_]+)\s*(\[.*\])$", content, re.DOTALL)
+        if m:
+            name = m.group(1)
+            bracket_part = m.group(2)
+        elif content.startswith("["):
+            bracket_part = content
+        else:
+            return None
+
+        # 提取方括号中的值列表（可能含嵌套方括号如二维数组）
+        inner = bracket_part.strip()
+        if inner.startswith("["):
+            inner = inner[1:]
+        if inner.endswith("]"):
+            inner = inner[:-1]
+
+        # 递归展平嵌套数组：移除所有内层方括号
+        inner = inner.replace("[", "").replace("]", "")
+
+        values: List[int] = []
+        for token in inner.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                if token.lower().startswith("0x"):
+                    values.append(int(token, 16))
+                else:
+                    values.append(int(token))
+            except ValueError:
+                continue
+
+        if not values:
+            return None
+
+        return MCLArrayDef(name=name, size=len(values), values=values)
+
+    def _expand_sm4_sbox_substitute(self, src: str, dst: str) -> List[MCLNode]:
+        """将 SM4_SBOX_SUBSTITUTE 展开为 S-box 查表 + 字节重组的 AST 节点序列
+
+        等价于:
+          _b0 = sbox[(src >> 24) & 0xFF]
+          _b1 = sbox[(src >> 16) & 0xFF]
+          _b2 = sbox[(src >>  8) & 0xFF]
+          _b3 = sbox[src & 0xFF]
+          dst  = (_b0 << 24) | (_b1 << 16) | (_b2 << 8) | _b3
+        """
+        stmts: List[MCLNode] = []
+        shifts = [24, 16, 8, 0]
+        byte_vars = ["_sm4_b0", "_sm4_b1", "_sm4_b2", "_sm4_b3"]
+
+        for bvar, shift in zip(byte_vars, shifts):
+            # 构造 (src >> shift) & 0xFF
+            if shift > 0:
+                shifted = MCLUnaryOp(
+                    op=MCLOpType.SHR,
+                    operand=MCLValue(name=src),
+                    shift_amount=shift,
+                )
+            else:
+                shifted = MCLValue(name=src)
+
+            masked = MCLBinaryOp(
+                op=MCLOpType.AND,
+                left=shifted,
+                right=MCLValue(name="const_0xFF", is_const=True, const_value=0xFF),
+            )
+
+            # sbox[masked]
+            lookup = MCLSboxLookup(sbox_name="sbox", index=masked)
+            stmts.append(MCLAssignment(target=MCLValue(name=bvar), value=lookup))
+
+        # 重新组装: (_b0 << 24) | (_b1 << 16) | (_b2 << 8) | _b3
+        parts = []
+        for bvar, shift in zip(byte_vars, shifts):
+            if shift > 0:
+                parts.append(
+                    MCLUnaryOp(
+                        op=MCLOpType.SHL,
+                        operand=MCLValue(name=bvar),
+                        shift_amount=shift,
+                    )
+                )
+            else:
+                parts.append(MCLValue(name=bvar))
+
+        # 连续 OR: ((p0 | p1) | p2) | p3
+        combined = parts[0]
+        for p in parts[1:]:
+            combined = MCLBinaryOp(op=MCLOpType.OR, left=combined, right=p)
+
+        stmts.append(MCLAssignment(target=MCLValue(name=dst), value=combined))
+        return stmts
+
     def _parse_statement(self, line: str) -> Optional[MCLNode]:
-        # RETURN
+        # SM4_SBOX_SUBSTITUTE input -> output（返回多条语句需要特殊处理）
+        sm4_sub_match = re.match(
+            r"SM4_SBOX_SUBSTITUTE\s+([A-Za-z0-9_]+)\s+->\s+([A-Za-z0-9_]+)", line
+        )
+        if sm4_sub_match:
+            # 返回列表中的第一条，其余通过 _pending_stmts 缓存
+            src, dst = sm4_sub_match.groups()
+            expanded = self._expand_sm4_sbox_substitute(src, dst)
+            if expanded:
+                self._pending_stmts = expanded[1:]
+                return expanded[0]
+            return None
+
+        # RETURN (支持多值: RETURN w0, w1, w2, w3)
         if line.startswith("RETURN"):
-            expr = line[len("RETURN") :].strip()
+            expr = line[len("RETURN"):].strip()
+            # 检查是否是逗号分隔的多值返回
+            if "," in expr and not expr.startswith("("):
+                parts = [p.strip() for p in expr.split(",") if p.strip()]
+                if len(parts) > 1:
+                    # 多值返回: 生成 MCLFunctionCall('_tuple', [v1,v2,...])
+                    args = [self._parse_expression(p) for p in parts]
+                    return MCLReturn(value=MCLFunctionCall(name='_tuple', args=args))
             return MCLReturn(value=self._parse_expression(expr))
 
         # ASSIGN a = b
@@ -300,10 +473,21 @@ class MCLPseudoParser:
 
     def _parse_expression(self, expr: str) -> MCLNode:
         expr = expr.strip()
-        
+
         # 移除外层括号
         while expr.startswith('(') and expr.endswith(')') and self._is_balanced_parens(expr[1:-1]):
             expr = expr[1:-1].strip()
+
+        # 数组下标: name[expr]
+        subscript_match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\[(.+)\]$", expr)
+        if subscript_match:
+            array_name = subscript_match.group(1)
+            index_expr = subscript_match.group(2).strip()
+            index_node = self._parse_expression(index_expr)
+            if "sbox" in array_name.lower():
+                return MCLSboxLookup(sbox_name=array_name, index=index_node)
+            from .ast_nodes import MCLArrayAccess
+            return MCLArrayAccess(array=array_name, index=index_node)
 
         # 函数调用形式: NAME(arg1, arg2)
         call_match = re.match(r"([A-Za-z0-9_]+)\((.*)\)$", expr, re.DOTALL)

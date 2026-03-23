@@ -58,51 +58,67 @@ def raw_generate(primitive_func: Callable[..., bytes], seed: bytes, n_bits: int,
 def gpu_generate(mcl_code: str, main_func: str, seed: bytes, n_bits: int, m_seq: int) -> List[bytes]:
     """
     使用 MCL CUDA Compiler 进行 GPU 加速生成
-    
+
     参数:
         mcl_code: 前端生成的 MCL 伪代码（包含密码算法）
-        main_func: 主生成函数名（如 'generate', 'sm3_hash' 等）
+        main_func: 主生成函数名（如 'generate', 'sm4_encrypt' 等）
         seed: 随机种子
         n_bits: 每序列的位数
         m_seq: 生成的序列数量
-    
+
     返回:
         生成的字节序列列表
-    
+
     说明:
-        - 使用 CTR 模式并行：output[i] = UserHash(seed || counter + i)
+        - 使用 CTR 模式并行：output[i] = UserFunc(seed || counter + i)
         - 每个 GPU 线程独立计算一个输出块
+        - 支持 S-box 密码算法（如 SM4）的 GPU 加速
         - 相比纯 CPU 可达 100x+ 加速
     """
     try:
-        from owl_admin.mcl_cuda_compiler import generate_random_sequence, CUDA_AVAILABLE
+        from owl_admin.mcl_cuda_compiler import (
+            generate_random_sequence, CUDA_AVAILABLE,
+            sm4_key_schedule, SM4_SBOX,
+        )
     except ImportError as e:
         raise ImportError(f'MCL CUDA Compiler 模块未安装: {e}')
-    
+
     if not CUDA_AVAILABLE:
         raise RuntimeError('CUDA 不可用，请检查 GPU 驱动和 Numba 安装')
-    
+
     n_bytes = math.ceil(n_bits / 8)
     out_list: List[bytes] = []
-    
+
+    # 检测是否包含 SM4/需要轮密钥的算法
+    extra_params = None
+    if 'PARAM_ARRAY rk' in mcl_code or 'SM4_SBOX_SUBSTITUTE' in mcl_code:
+        # 提取 S-box（使用 SM4 标准 S-box 或从 MCL 代码提取）
+        sbox = SM4_SBOX
+        # 使用种子的前 16 字节作为 SM4 密钥
+        key = (seed + b'\x00' * 16)[:16]
+        import numpy as np
+        rk = sm4_key_schedule(key, sbox)
+        extra_params = {'rk': rk}
+
     for seq_idx in range(m_seq):
         # 每个序列使用不同的种子派生
         # 格式: seed || seq_index (4 bytes, big-endian)
         seq_seed = seed + seq_idx.to_bytes(4, 'big')
-        
+
         # 调用 MCL CUDA Compiler 生成
         result = generate_random_sequence(
             mcl_code=mcl_code,
             seed=seq_seed,
             n_bits=n_bits,
-            use_gpu=True
+            use_gpu=True,
+            extra_params=extra_params,
         )
-        
+
         if len(result) < n_bytes:
             raise ValueError(f'GPU 生成长度不足: 期望 {n_bytes}，实际 {len(result)}')
-        
+
         out_list.append(bytes(result[:n_bytes]))
-    
+
     return out_list
 
 

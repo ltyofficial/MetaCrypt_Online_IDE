@@ -30,6 +30,7 @@ from .dynamic_kernel import (
 )
 from .mcl_pseudo_parser import MCLPseudoParser, parse_mcl_pseudo
 from .ast_nodes import MCLProgram, MCLOpType
+from .sm4_utils import sm4_key_schedule, sm4_encrypt_block, SM4_SBOX
 
 __all__ = [
     # 核心类
@@ -38,20 +39,23 @@ __all__ = [
     'DynamicKernelGenerator',
     'NumbaCodeGenerator',
     'MCLPseudoParser',
-    
+
     # 便捷函数
     'compile_to_cuda',
     'generate_random_sequence',
     'generate_kernel_from_code',
     'generate_with_kernel',
     'parse_mcl_pseudo',
-    
+    'sm4_key_schedule',
+    'sm4_encrypt_block',
+
     # AST 节点
     'MCLProgram',
     'MCLOpType',
-    
+
     # 常量
     'CUDA_AVAILABLE',
+    'SM4_SBOX',
 ]
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'

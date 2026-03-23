@@ -220,9 +220,11 @@ class MCLProgram(MCLNode):
     arrays: List[MCLArrayDef] = field(default_factory=list)
     functions: List[MCLFunctionDef] = field(default_factory=list)
     main_function: Optional[str] = None
-    
+    output_words: int = 1  # 输出字数: 1=32bit, 4=128bit(SM4), 8=256bit(SM3)
+    param_arrays: List[MCLArrayDef] = field(default_factory=list)  # 外部参数数组
+
     def __repr__(self):
-        return f"Program({self.name}, funcs={len(self.functions)})"
+        return f"Program({self.name}, funcs={len(self.functions)}, out_w={self.output_words})"
 
 
 # 操作符到 CUDA 函数名的映射
