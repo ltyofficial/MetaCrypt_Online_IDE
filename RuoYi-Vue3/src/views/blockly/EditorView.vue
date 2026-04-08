@@ -122,7 +122,8 @@ function onAlgoTypeChange() {
 function onGenerate() {
   if (!editorRef.value) return
   const raw = editorRef.value.generateCode(lang.value)
-  text.value = (lang.value === 'python') ? injectPrimitives(raw, algoType.value) : raw
+  // 取消强制包裹逻辑，原样输出 Python 代码
+  text.value = raw
 }
 function onClear() {
   if (!editorRef.value) return
@@ -242,7 +243,8 @@ async function doSave(isAuto) {
     saving.value = true
     const pid = ensureProjectId()
     let pyCode = editorRef.value.generateCode('python') || ''
-    pyCode = injectPrimitives(pyCode, algoType.value)
+    // 移除后端的包裹存储，直接存原生代码
+    // pyCode = injectPrimitives(pyCode, algoType.value)
     const jsCode = editorRef.value.generateCode('javascript') || ''
     const mclCode = editorRef.value.generateCode('mcl') || ''
     const xmlText = (editorRef.value.getXmlText && editorRef.value.getXmlText()) || text.value || ''
@@ -271,11 +273,7 @@ async function doSave(isAuto) {
 }
 
 function onWorkspaceCode(code) {
-  if (lang.value === 'python') {
-    text.value = injectPrimitives(code, algoType.value)
-  } else {
-    text.value = code
-  }
+  text.value = code
   scheduleAutoSave()
 }
 function onWorkspaceXml(xml) { scheduleAutoSave() }
