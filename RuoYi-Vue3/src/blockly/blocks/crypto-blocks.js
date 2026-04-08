@@ -910,15 +910,16 @@ Blockly.Blocks['crypto_bitwise_expr'] = {
         ['|', 'OR'],
         ['⊕', 'XOR'],
         ['<<<', 'ROL32'],
-        ['>>>', 'ROR32']
+        ['>>>', 'ROR32'],
+        ['<<', 'SHL32'],  // 新增：普通左移
+        ['>>', 'SHR32']   // 新增：普通右移
       ]), 'OP');
     this.appendValueInput('B')
       .setCheck(null);
-      // .appendField('与');
     this.setInputsInline(true);
     this.setOutput(true, null);
     this.setColour(345);
-    this.setTooltip('执行位逻辑运算或32位循环移位操作(前缀拼接)');
+    this.setTooltip('执行位逻辑运算、32位循环移位或普通移位');
     this.setHelpUrl('');
   }
 };
@@ -970,6 +971,55 @@ Blockly.Blocks['crypto_expr_infix'] = {
     this.setOutput(true, null);
     this.setColour(200);
     this.setTooltip('可参数化表达式块：支持XOR、AND、OR等');
+    this.setHelpUrl('');
+  }
+};
+
+// 求逆元模块
+Blockly.Blocks['crypto_mod_inverse'] = {
+  init: function() {
+    this.appendValueInput('D').setCheck(null).appendField('模逆赋值 d');
+    this.appendDummyInput().appendField('= inv(');
+    this.appendValueInput('E').setCheck(null);
+    this.appendDummyInput().appendField(',');
+    this.appendValueInput('PHI').setCheck(null);
+    this.appendDummyInput().appendField(')');
+    this.setInputsInline(true);
+    this.setPreviousStatement(true, null);
+    this.setNextStatement(true, null);
+    this.setColour(230);
+    this.setTooltip('计算 d = e 的模逆元 mod φ(n)');
+    this.setHelpUrl('');
+  }
+};
+
+// SHA-256 填充模块
+Blockly.Blocks['crypto_sha256_pad'] = {
+  init: function() {
+    this.appendValueInput('LEFT').setCheck(null);
+    this.appendDummyInput().appendField('= SHA-256填充(');
+    this.appendValueInput('RIGHT').setCheck(null);
+    this.appendDummyInput().appendField(')');
+    this.setInputsInline(true);
+    this.setPreviousStatement(true, null);
+    this.setNextStatement(true, null);
+    this.setColour(200);
+    this.setTooltip('SHA-256 文本填充');
+    this.setHelpUrl('');
+  }
+};
+
+Blockly.Blocks['crypto_sha256_pad_hex'] = {
+  init: function() {
+    this.appendValueInput('LEFT').setCheck(null);
+    this.appendDummyInput().appendField('= SHA-256十六进制填充(');
+    this.appendValueInput('RIGHT').setCheck(null);
+    this.appendDummyInput().appendField(')');
+    this.setInputsInline(true);
+    this.setPreviousStatement(true, null);
+    this.setNextStatement(true, null);
+    this.setColour(200);
+    this.setTooltip('SHA-256 十六进制字符串填充');
     this.setHelpUrl('');
   }
 };

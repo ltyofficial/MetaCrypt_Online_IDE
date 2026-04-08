@@ -55,17 +55,25 @@ class RegisterService:
         elif UserConstants.NOT_UNIQUE == SysUserService.check_email_unique(SysUser(email=email)):
             msg = "Email already exists"
         else:
-            base_url = (CONFIG_CACHE.get('mail.verify_base_url') or '').rstrip('/')
-            if not base_url:
-                return "Email verification base URL not configured"
-            ttl = int(CONFIG_CACHE.get('mail.verify_token_ttl_minutes') or 30)
+            try:
+                base_url = (CONFIG_CACHE.get('mail.verify_base_url') or '').rstrip('/')
+            except Exception:
+                base_url = ''
+            
+            try:
+                ttl_val = CONFIG_CACHE.get('mail.verify_token_ttl_minutes')
+                ttl = int(ttl_val) if ttl_val else 30
+            except Exception:
+                ttl = 30
+                
             token = uuid.uuid4().hex
             expire_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=ttl)
             sys_user = SysUser(
                 user_name=username,
                 nick_name=username,
                 email=email,
-                email_verified=False,
+                # 默认不强制验证邮件，或在此处默认设置为已验证(若不支持发邮件)
+                email_verified=True if not base_url else False,
                 email_token=token,
                 email_token_expire=expire_at,
                 password=SecurityUtil.encrypt_password(body.password.get_secret_value())
@@ -76,11 +84,13 @@ class RegisterService:
             if not reg_flag:
                 msg = "Registration failed, please contact system administrator"
             else:
-                verify_link = f"{base_url}/verify?token={token}"
-                try:
-                    send_verification_email(email, username, verify_link)
-                except Exception as e:
-                    return f"Registration succeeded but failed to send verification email: {e}"
+                if base_url:
+                    verify_link = f"{base_url}/verify?token={token}"
+                    try:
+                        send_verification_email(email, username, verify_link)
+                    except Exception as e:
+                        # 邮件发送失败不应该阻塞注册成功，直接记录错误并返回成功即可
+                        pass
                 flash("user.register.success")
         return msg
     

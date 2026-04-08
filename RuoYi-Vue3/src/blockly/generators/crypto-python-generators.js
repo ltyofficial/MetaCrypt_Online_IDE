@@ -203,6 +203,8 @@ pythonGenerator.forBlock['crypto_bitwise_expr'] = function(block) {
   else if (op === 'XOR') code = `(${a} ^ ${b}) & 0xFFFFFFFF`;
   else if (op === 'ROL32') code = `(((${a} << ${b}) | (${a} >> (32 - ${b}))) & 0xFFFFFFFF)`;
   else if (op === 'ROR32') code = `(((${a} >> ${b}) | (${a} << (32 - ${b}))) & 0xFFFFFFFF)`;
+  else if (op === 'SHL32') code = `(((${a} << ${b})) & 0xFFFFFFFF)`;
+  else if (op === 'SHR32') code = `((((${a}) & 0xFFFFFFFF) >> ${b}) & 0xFFFFFFFF)`;
   return [code, pythonGenerator.ORDER_ATOMIC];
 };
 
@@ -396,6 +398,80 @@ pythonGenerator.forBlock['crypto_assign'] = function(block) {
   var left = pythonGenerator.valueToCode(block, 'LEFT', pythonGenerator.ORDER_ATOMIC) || '';
   var right = pythonGenerator.valueToCode(block, 'RIGHT', pythonGenerator.ORDER_ATOMIC) || '';
   var code = left + ' = ' + right + '\n';
+  return code;
+};
+
+// 求逆元模块
+pythonGenerator.forBlock['crypto_mod_inverse'] = function(block) {
+  const d = pythonGenerator.valueToCode(block, 'D', pythonGenerator.ORDER_ATOMIC) || 'd';
+  const e = pythonGenerator.valueToCode(block, 'E', pythonGenerator.ORDER_ATOMIC) || 'e';
+  const phi = pythonGenerator.valueToCode(block, 'PHI', pythonGenerator.ORDER_ATOMIC) || 'phi_n';
+  
+  const code = `
+# 扩展欧几里得算法求模逆元
+def extended_gcd(a, b):
+    if a == 0:
+        return b, 0, 1
+    else:
+        g, y, x = extended_gcd(b % a, a)
+        return g, x - (b // a) * y, y
+
+def mod_inverse(a, m):
+    g, x, y = extended_gcd(a, m)
+    if g != 1:
+        raise Exception('modular inverse does not exist')
+    else:
+        return (x % m + m) % m
+
+${d} = mod_inverse(${e}, ${phi})
+`;
+  return code;
+};
+
+// SHA-256 填充模块
+pythonGenerator.forBlock['crypto_sha256_pad'] = function(block) {
+  const left = pythonGenerator.valueToCode(block, 'LEFT', pythonGenerator.ORDER_ATOMIC) || 'm_padded';
+  const right = pythonGenerator.valueToCode(block, 'RIGHT', pythonGenerator.ORDER_ATOMIC) || 'm';
+  const code = `
+_sha256_pad_src = ${right}
+if isinstance(_sha256_pad_src, (bytes, bytearray)):
+    _pad_tmp = bytearray(_sha256_pad_src)
+elif isinstance(_sha256_pad_src, str):
+    _pad_tmp = bytearray(_sha256_pad_src.encode('utf-8'))
+elif isinstance(_sha256_pad_src, list):
+    _pad_tmp = bytearray(_sha256_pad_src)
+else:
+    _pad_tmp = bytearray()
+_l_bits = len(_pad_tmp) * 8
+_pad_tmp.append(0x80)
+_curr_bits = (len(_pad_tmp) * 8) % 512
+if _curr_bits <= 448:
+    _zero_bits = 448 - _curr_bits
+else:
+    _zero_bits = 512 - (_curr_bits - 448)
+_pad_tmp.extend(b"\\x00" * (_zero_bits // 8))
+_pad_tmp.extend((_l_bits).to_bytes(8, 'big'))
+${left} = bytes(_pad_tmp)
+`;
+  return code;
+};
+
+pythonGenerator.forBlock['crypto_sha256_pad_hex'] = function(block) {
+  const left = pythonGenerator.valueToCode(block, 'LEFT', pythonGenerator.ORDER_ATOMIC) || 'm_padded';
+  const right = pythonGenerator.valueToCode(block, 'RIGHT', pythonGenerator.ORDER_ATOMIC) || 'hexstr';
+  const code = `
+_pad_hex_tmp = bytearray(bytes.fromhex(${right}))
+_l_bits = len(_pad_hex_tmp) * 8
+_pad_hex_tmp.append(0x80)
+_curr_bits = (len(_pad_hex_tmp) * 8) % 512
+if _curr_bits <= 448:
+    _zero_bits = 448 - _curr_bits
+else:
+    _zero_bits = 512 - (_curr_bits - 448)
+_pad_hex_tmp.extend(b"\\x00" * (_zero_bits // 8))
+_pad_hex_tmp.extend((_l_bits).to_bytes(8, 'big'))
+${left} = bytes(_pad_hex_tmp)
+`;
   return code;
 };
 

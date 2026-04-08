@@ -35,7 +35,7 @@ const props = defineProps({
 const blocklyDiv = ref(null)
 let workspace = null
 
-const toolboxXml = `
+const toolboxXmlOld = `
 <xml xmlns="https://developers.google.com/blockly/xml" style="display: none">
   <category name="逻辑" colour="#5C81A6">
     <block type="logic_compare"></block>
@@ -103,6 +103,7 @@ const toolboxXml = `
     <block type="crypto_xor"></block>
     <block type="crypto_rotate_left"></block>
     <block type="crypto_logic_compound"></block>
+    <block type="crypto_mod_inverse"></block>
     <block type="crypto_sbox"></block>
     <block type="crypto_sbox_def"></block>
     <block type="crypto_sbox_4x4"></block>
@@ -122,7 +123,110 @@ const toolboxXml = `
     <block type="crypto_sm3_pad_hex"></block>
     <block type="crypto_sm3_pad"></block>
     <block type="crypto_sm3_compress"></block>
+    <block type="crypto_sha256_pad"></block>
+    <block type="crypto_sha256_pad_hex"></block>
   </category>
+</xml>`
+
+const toolboxXml = `
+<xml xmlns="https://developers.google.com/blockly/xml" style="display: none">
+  <category name="控制流编排" colour="#5C81A6">
+    <block type="logic_compare"></block>
+    <block type="logic_operation"></block>
+    <block type="logic_negate"></block>
+    <block type="logic_boolean"></block>
+    <block type="logic_ternary"></block>
+    <block type="logic_null"></block>
+    <block type="crypto_assign"></block>
+    <block type="controls_repeat_ext"></block>
+    <block type="controls_whileUntil"></block>
+    <block type="controls_for"></block>
+    <block type="controls_forEach"></block>
+    <block type="controls_flow_statements"></block>
+    <block type="crypto_iterate"></block>
+  </category>
+  <category name="基础变量" colour="#A65C81" custom="VARIABLE">
+    <block type="crypto_number"></block>
+  </category>
+  <category name="基础数学" colour="#5C68A6">
+    <block type="math_number"></block>
+    <block type="math_arithmetic"></block>
+    <block type="math_single"></block>
+    <block type="math_trig"></block>
+    <block type="math_constant"></block>
+    <block type="math_modulo"></block>
+    <block type="math_constrain"></block>
+    <block type="math_random_int"></block>
+    <block type="math_random_float"></block>
+  </category>
+  <category name="数组空间" colour="#745BA5">
+    <block type="lists_create_with"></block>
+    <block type="lists_create_empty"></block>
+    <block type="lists_repeat"></block>
+    <block type="lists_length"></block>
+    <block type="lists_isEmpty"></block>
+    <block type="lists_indexOf"></block>
+    <block type="lists_getIndex"></block>
+    <block type="lists_setIndex"></block>
+    <block type="lists_getSublist"></block>
+    <block type="lists_split"></block>
+    <block type="lists_sort"></block>
+    <block type="crypto_partition_to_array"></block>
+  </category>
+  <category name="消息处理空间" colour="#5BA58C">
+    <block type="text"></block>
+    <block type="crypto_get_text"></block>
+    <block type="text_join"></block>
+    <block type="text_append"></block>
+    <block type="text_length"></block>
+    <block type="text_isEmpty"></block>
+    <block type="text_indexOf"></block>
+    <block type="text_charAt"></block>
+    <block type="text_getSubstring"></block>
+    <block type="text_changeCase"></block>
+    <block type="text_trim"></block>
+    <block type="text_print"></block>
+    <block type="crypto_bit_length"></block>
+    <block type="crypto_convert_to_int"></block>
+  </category>
+  <category name="逻辑运算单元" colour="#5CA65C">
+    <block type="crypto_expr_infix"></block>
+    <block type="crypto_bitwise_expr"></block>
+    <block type="crypto_bitwise_not32"></block>
+    <block type="crypto_not"></block>
+    <block type="crypto_xor"></block>
+    <block type="crypto_logic_compound"></block>
+    <block type="crypto_rotate_left"></block>
+    <block type="crypto_rotate_left_op"></block>
+  </category>
+  <category name="非线性运算单元" colour="#A65C5C">
+    <block type="crypto_sbox"></block>
+    <block type="crypto_sbox_def"></block>
+    <block type="crypto_sbox_4x4"></block>
+    <block type="crypto_sbox_8x8"></block>
+    <block type="crypto_sbox_16x16"></block>
+    <block type="crypto_sbox_configurable"></block>
+    <block type="crypto_sm4_sbox_sub"></block>
+  </category>
+  <category name="哈希与填充单元" colour="#8E44AD">
+    <block type="crypto_sm3_pad_text"></block>
+    <block type="crypto_sm3_pad_hex"></block>
+    <block type="crypto_sm3_pad"></block>
+    <block type="crypto_sm3_compress"></block>
+    <block type="crypto_sha256_pad"></block>
+    <block type="crypto_sha256_pad_hex"></block>
+  </category>
+  <category name="数论与密钥推导单元" colour="#D35400">
+    <block type="crypto_mod_inverse"></block>
+  </category>
+  <category name="椭圆曲线运算单元" colour="#16A085">
+    <block type="crypto_load_curve_params"></block>
+    <block type="crypto_load_point"></block>
+    <block type="crypto_point_double"></block>
+    <block type="crypto_ecc_add"></block>
+    <block type="crypto_ecc_multiply"></block>
+  </category>
+  <category name="函数封装空间" colour="#A6745C" custom="PROCEDURE"></category>
 </xml>`
 
 function initWorkspace() {
@@ -351,11 +455,15 @@ defineExpose({
 .blockly-editor {
   width: 100%;
   height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 .blockly-workspace {
   width: 100%;
-  height: calc(100vh - 140px);
+  flex: 1;
+  min-height: 400px;
   border: 1px solid var(--el-border-color, #dcdfe6);
   border-radius: 6px;
+  overflow: hidden;
 }
 </style>

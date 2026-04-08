@@ -103,9 +103,35 @@ MCL.forBlock['crypto_bitwise_expr'] = function(block) {
   else if (op === 'XOR') operation = 'BITWISE_XOR';
   else if (op === 'ROL32') operation = 'ROTATE_LEFT_32';
   else if (op === 'ROR32') operation = 'ROTATE_RIGHT_32';
+  else if (op === 'SHL32') operation = 'SHIFT_LEFT_32';
+  else if (op === 'SHR32') operation = 'SHIFT_RIGHT_32';
   
   var code = operation + '(' + a + ', ' + b + ')';
   return [code, MCL.ORDER_ATOMIC];
+};
+
+// 求逆元模块
+MCL.forBlock['crypto_mod_inverse'] = function(block) {
+  const d = MCL.valueToCode(block, 'D', MCL.ORDER_ATOMIC) || 'D';
+  const e = MCL.valueToCode(block, 'E', MCL.ORDER_ATOMIC) || 'E';
+  const phi = MCL.valueToCode(block, 'PHI', MCL.ORDER_ATOMIC) || 'PHI_N';
+  var code = 'MOD_INV ' + e + ' MOD ' + phi + ' -> ' + d + '\n';
+  return code;
+};
+
+// SHA-256 填充模块
+MCL.forBlock['crypto_sha256_pad'] = function(block) {
+  const left = MCL.valueToCode(block, 'LEFT', MCL.ORDER_ATOMIC) || 'PAD_OUT';
+  const right = MCL.valueToCode(block, 'RIGHT', MCL.ORDER_ATOMIC) || 'MESSAGE';
+  var code = left + ' = SHA256_PAD(' + right + ')\n';
+  return code;
+};
+
+MCL.forBlock['crypto_sha256_pad_hex'] = function(block) {
+  const left = MCL.valueToCode(block, 'LEFT', MCL.ORDER_ATOMIC) || 'PAD_OUT';
+  const right = MCL.valueToCode(block, 'RIGHT', MCL.ORDER_ATOMIC) || 'HEX_MESSAGE';
+  var code = left + ' = SHA256_PAD_HEX(' + right + ')\n';
+  return code;
 };
 
 // 加载椭圆曲线参数

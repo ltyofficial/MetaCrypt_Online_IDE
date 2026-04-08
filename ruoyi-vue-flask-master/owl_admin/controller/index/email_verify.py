@@ -45,18 +45,49 @@ def _build_link(token: str) -> str:
     return f"{base}/verify?token={token}"
 
 
+import logging
+logger = logging.getLogger(__name__)
+
 @reg.api.route('/verify', methods=['GET'])
 @JsonSerializer()
 def verify_email():
     token = request.args.get('token', '').strip()
+    
+    # --- 增加调试信息打印 ---
+    client_ip = request.headers.get('X-Forwarded-For', request.remote_addr)
+    user_agent = request.headers.get('User-Agent', 'Unknown')
+    logger.warning(f"==========================================")
+    logger.warning(f"[VERIFY ENDPOINT CALLED]")
+    logger.warning(f"Time: {datetime.datetime.now()}")
+    logger.warning(f"Client IP: {client_ip}")
+    logger.warning(f"User Agent: {user_agent}")
+    logger.warning(f"Received Token: {token}")
+    logger.warning(f"==========================================")
+    # ------------------------
+
     if not token:
         return AjaxResponse.from_error(msg='token is required')
     user = SysUserService.select_user_by_email_token(token)
     if not user:
+        # Check if the token was already used by looking for a user who had it but is now verified
+        # This is just a fallback to provide a better error message
+        logger.warning(f"Failed to find user with token {token}. It may have been used or never existed.")
         return AjaxResponse.from_error(msg='invalid token')
+    
+    # 增加调试日志
+    logger.warning(f"Found user: {user.user_name}, email_verified: {user.email_verified}")
+
     if user.email_token_expire and user.email_token_expire < datetime.datetime.utcnow():
         return AjaxResponse.from_error(msg='token expired')
-    SysUserService.mark_email_verified(user.user_id)
+    
+    # 执行状态更新
+    try:
+        SysUserService.mark_email_verified(user.user_id)
+        logger.warning(f"Successfully marked user {user.user_name} as verified.")
+    except Exception as e:
+        logger.error(f"Error marking email verified: {e}")
+        return AjaxResponse.from_error(msg='internal server error during verification')
+        
     return AjaxResponse.from_success(msg='email verified')
 
 

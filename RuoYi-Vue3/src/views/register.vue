@@ -1,40 +1,60 @@
 <template>
   <div class="register">
     <el-form ref="registerRef" :model="registerForm" :rules="registerRules" class="register-form">
-      <h3 class="title">{{ title }}</h3>
-      <el-form-item prop="username">
+      <h3 class="title">注册账号</h3>
+      <el-form-item prop="email">
         <el-input 
-          v-model="registerForm.username" 
+          v-model="registerForm.email" 
           type="text" 
           size="large" 
           auto-complete="off" 
-          placeholder="账号"
+          placeholder="请输入邮箱"
         >
-          <template #prefix><svg-icon icon-class="user" class="el-input__icon input-icon" /></template>
+          <template #prefix><svg-icon icon-class="email" class="el-input__icon input-icon" /></template>
         </el-input>
       </el-form-item>
       <el-form-item prop="password">
         <el-input
           v-model="registerForm.password"
-          type="password"
+          :type="passwordType"
           size="large" 
           auto-complete="off"
-          placeholder="密码"
+          placeholder="请输入密码"
           @keyup.enter="handleRegister"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
+          <template #suffix>
+            <span
+              @mousedown="showPassword"
+              @mouseup="hidePassword"
+              @mouseleave="hidePassword"
+              style="cursor: pointer;"
+            >
+              <svg-icon :icon-class="passwordType === 'password' ? 'eye' : 'eye-open'" />
+            </span>
+          </template>
         </el-input>
       </el-form-item>
       <el-form-item prop="confirmPassword">
         <el-input
           v-model="registerForm.confirmPassword"
-          type="password"
+          :type="confirmPasswordType"
           size="large" 
           auto-complete="off"
-          placeholder="确认密码"
+          placeholder="请确认密码"
           @keyup.enter="handleRegister"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
+          <template #suffix>
+            <span
+              @mousedown="showConfirmPassword"
+              @mouseup="hideConfirmPassword"
+              @mouseleave="hideConfirmPassword"
+              style="cursor: pointer;"
+            >
+              <svg-icon :icon-class="confirmPasswordType === 'password' ? 'eye' : 'eye-open'" />
+            </span>
+          </template>
         </el-input>
       </el-form-item>
       <el-form-item prop="code" v-if="captchaEnabled">
@@ -85,6 +105,7 @@ const { proxy } = getCurrentInstance()
 
 const registerForm = ref({
   username: "",
+  email: "",
   password: "",
   confirmPassword: "",
   code: "",
@@ -100,9 +121,9 @@ const equalToPassword = (rule, value, callback) => {
 }
 
 const registerRules = {
-  username: [
-    { required: true, trigger: "blur", message: "请输入您的账号" },
-    { min: 2, max: 20, message: "用户账号长度必须介于 2 和 20 之间", trigger: "blur" }
+  email: [
+    { required: true, trigger: "blur", message: "请输入您的邮箱" },
+    { type: "email", message: "请输入正确的邮箱地址", trigger: ["blur", "change"] }
   ],
   password: [
     { required: true, trigger: "blur", message: "请输入您的密码" },
@@ -120,13 +141,33 @@ const codeUrl = ref("")
 const loading = ref(false)
 const captchaEnabled = ref(true)
 
+const passwordType = ref("password")
+const confirmPasswordType = ref("password")
+
+function showPassword() {
+  passwordType.value = "text"
+}
+
+function hidePassword() {
+  passwordType.value = "password"
+}
+
+function showConfirmPassword() {
+  confirmPasswordType.value = "text"
+}
+
+function hideConfirmPassword() {
+  confirmPasswordType.value = "password"
+}
+
 function handleRegister() {
   proxy.$refs.registerRef.validate(valid => {
     if (valid) {
       loading.value = true
+      registerForm.value.username = registerForm.value.email
       register(registerForm.value).then(res => {
-        const username = registerForm.value.username
-        ElMessageBox.alert("<font color='red'>恭喜你，您的账号 " + username + " 注册成功！</font>", "系统提示", {
+        const email = registerForm.value.email
+        ElMessageBox.alert("<font color='red'>恭喜你，您的账号 " + email + " 注册成功！</font>", "系统提示", {
           dangerouslyUseHTMLString: true,
           type: "success",
         }).then(() => {
@@ -167,7 +208,8 @@ getCode()
 .title {
   margin: 0px auto 30px auto;
   text-align: center;
-  color: #707070;
+  color: #333;
+  font-size: 24px;
 }
 
 .register-form {

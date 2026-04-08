@@ -1,14 +1,14 @@
 <template>
   <div class="login">
     <el-form ref="loginRef" :model="loginForm" :rules="loginRules" class="login-form">
-      <h3 class="title">{{ title }}</h3>
+      <h3 class="title">密码登录</h3>
       <el-form-item prop="username">
         <el-input
           v-model="loginForm.username"
           type="text"
           size="large"
           auto-complete="off"
-          placeholder="账号"
+          placeholder="请输入邮箱"
         >
           <template #prefix><svg-icon icon-class="user" class="el-input__icon input-icon" /></template>
         </el-input>
@@ -16,13 +16,23 @@
       <el-form-item prop="password">
         <el-input
           v-model="loginForm.password"
-          type="password"
+          :type="passwordType"
           size="large"
           auto-complete="off"
-          placeholder="密码"
+          placeholder="请输入密码"
           @keyup.enter="handleLogin"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
+          <template #suffix>
+            <span
+              @mousedown="showPassword"
+              @mouseup="hidePassword"
+              @mouseleave="hidePassword"
+              style="cursor: pointer;"
+            >
+              <svg-icon :icon-class="passwordType === 'password' ? 'eye' : 'eye-open'" />
+            </span>
+          </template>
         </el-input>
       </el-form-item>
       <el-form-item prop="code" v-if="captchaEnabled">
@@ -40,8 +50,7 @@
           <img :src="codeUrl" @click="getCode" class="login-code-img"/>
         </div>
       </el-form-item>
-      <el-checkbox v-model="loginForm.rememberMe" style="margin:0px 0px 25px 0px;">记住密码</el-checkbox>
-      <el-form-item style="width:100%;">
+      <el-form-item style="width:100%; margin-top: 30px;">
         <el-button
           :loading="loading"
           size="large"
@@ -52,10 +61,14 @@
           <span v-if="!loading">登 录</span>
           <span v-else>登 录 中...</span>
         </el-button>
-        <div style="float: right;" v-if="register">
-          <router-link class="link-type" :to="'/register'">立即注册</router-link>
-        </div>
       </el-form-item>
+      <div class="login-options">
+        <router-link to="#">找回密码</router-link>
+        <span class="divider">|</span>
+        <router-link to="/register">注册账号</router-link>
+        <span class="divider">|</span>
+        <router-link to="#">意见反馈</router-link>
+      </div>
     </el-form>
     <!--  底部  -->
     <div class="el-login-footer">
@@ -92,6 +105,16 @@ const loginRules = {
 
 const codeUrl = ref("")
 const loading = ref(false)
+const passwordType = ref("password")
+
+function showPassword() {
+  passwordType.value = "text"
+}
+
+function hidePassword() {
+  passwordType.value = "password"
+}
+
 // 验证码开关
 const captchaEnabled = ref(true)
 // 注册开关
@@ -173,9 +196,33 @@ getCookie()
   background-size: cover;
 }
 .title {
-  margin: 0px auto 30px auto;
+  margin: 0px auto 10px auto;
+  text-align: center;
+  color: #333;
+  font-size: 24px;
+}
+.sub-title {
+  margin: 0px auto 25px auto;
   text-align: center;
   color: #707070;
+  font-size: 14px;
+}
+.login-options {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 15px;
+  font-size: 14px;
+  a {
+    color: #666;
+    text-decoration: none;
+    &:hover {
+      color: #409EFF;
+    }
+  }
+  .divider {
+    color: #eee;
+  }
 }
 
 .login-form {

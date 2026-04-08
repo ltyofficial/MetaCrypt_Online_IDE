@@ -171,7 +171,7 @@ class UserConstants:
 
     # Username length restrictions
     USERNAME_MIN_LENGTH = 2
-    USERNAME_MAX_LENGTH = 20
+    USERNAME_MAX_LENGTH = 50
 
     # Password length restrictions
     PASSWORD_MIN_LENGTH = 5

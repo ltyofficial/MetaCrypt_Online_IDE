@@ -215,11 +215,16 @@ class SysUserMapper:
         role_columns = ColumnEntityList(SysRolePo, role_vo_fields)
         
         column = getattr(SysUserPo, key)
+        condition = (column == value)
+        if key == "user_name":
+            from sqlalchemy import or_
+            condition = or_(column == value, SysUserPo.email == value)
+
         stmt = select(*user_columns,*dept_columns,*role_columns).distinct() \
             .join(SysDeptPo, SysUserPo.dept_id==SysDeptPo.dept_id, isouter=True) \
             .join(SysUserRolePo, SysUserPo.user_id==SysUserRolePo.user_id, isouter=True) \
             .join(SysRolePo, SysUserRolePo.role_id==SysRolePo.role_id, isouter=True) \
-            .where(column==value) \
+            .where(condition) \
             .where(SysUserPo.del_flag=="0")
         rows = db.session.execute(stmt).all()
         
@@ -263,6 +268,14 @@ class SysUserMapper:
         # 这里需要显式加入以确保密码被写入数据库
         if getattr(user, 'password', None) is not None:
             data['password'] = user.password
+            
+        # email_token 和 email_token_expire 也被标记了 exclude=True
+        # 需要手动显式加入才能写入数据库
+        if getattr(user, 'email_token', None) is not None:
+            data['email_token'] = user.email_token
+        if getattr(user, 'email_token_expire', None) is not None:
+            data['email_token_expire'] = user.email_token_expire
+
         stmt = insert(SysUserPo).values(data)
         out = db.session.execute(stmt).inserted_primary_key
         return out[0] if out else 0

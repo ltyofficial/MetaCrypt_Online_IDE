@@ -229,6 +229,8 @@ javascriptGenerator.forBlock['crypto_bitwise_expr'] = function(block) {
   else if (op === 'XOR') code = `((${a} ^ ${b}) >>> 0)`;
   else if (op === 'ROL32') code = `(((${a} << ${b}) | (${a} >>> (32 - ${b}))) >>> 0)`;
   else if (op === 'ROR32') code = `(((${a} >>> ${b}) | (${a} << (32 - ${b}))) >>> 0)`;
+  else if (op === 'SHL32') code = `(((${a} << ${b})) >>> 0)`;
+  else if (op === 'SHR32') code = `(((${a} >>> ${b})) >>> 0)`;
   return [code, javascriptGenerator.ORDER_ATOMIC];
 };
 
@@ -382,6 +384,124 @@ function modInverse(a, m) {
 }; 
 
 // ==================== 其他工具生成器 ====================
+
+// 求逆元模块
+javascriptGenerator.forBlock['crypto_mod_inverse'] = function(block) {
+  const d = javascriptGenerator.valueToCode(block, 'D', javascriptGenerator.ORDER_ATOMIC) || 'd';
+  const e = javascriptGenerator.valueToCode(block, 'E', javascriptGenerator.ORDER_ATOMIC) || 'e';
+  const phi = javascriptGenerator.valueToCode(block, 'PHI', javascriptGenerator.ORDER_ATOMIC) || 'phi_n';
+  if (!javascriptGenerator.definitions_) javascriptGenerator.definitions_ = {};
+  if (!javascriptGenerator.definitions_['modInverseBig_helper']) {
+    javascriptGenerator.definitions_['modInverseBig_helper'] = `
+function modInverseBig(a, m){
+  a = ((a % m) + m) % m;
+  let t = 0n, newT = 1n, r = m, newR = a;
+  while (newR !== 0n) {
+    const q = r / newR;
+    const tmpT = newT; newT = t - q * newT; t = tmpT;
+    const tmpR = newR; newR = r - q * newR; r = tmpR;
+  }
+  if (r !== 1n) throw new Error('inverse does not exist');
+  if (t < 0n) t += m;
+  return t;
+}
+`;
+  }
+  const code = `${d} = modInverseBig(BigInt(${e}), BigInt(${phi}));\n`;
+  return code;
+};
+
+// SHA-256 填充模块
+javascriptGenerator.forBlock['crypto_sha256_pad'] = function(block) {
+  const left = javascriptGenerator.valueToCode(block, 'LEFT', javascriptGenerator.ORDER_ATOMIC) || 'm_padded';
+  const right = javascriptGenerator.valueToCode(block, 'RIGHT', javascriptGenerator.ORDER_ATOMIC) || 'm';
+  if (!javascriptGenerator.definitions_) javascriptGenerator.definitions_ = {};
+  if (!javascriptGenerator.definitions_['sha256_pad_helper_js']) {
+    javascriptGenerator.definitions_['sha256_pad_helper_js'] = `
+function sha256Pad(m){
+  var src;
+  if (m instanceof Uint8Array) {
+    src = m;
+  } else if (typeof m === 'string') {
+    src = new TextEncoder().encode(m);
+  } else if (Array.isArray(m)) {
+    src = Uint8Array.from(m);
+  } else {
+    src = Uint8Array.from([]);
+  }
+  var byteLen = src.length;
+  var l = BigInt(byteLen) * 8n;
+  var hi = Number(l >> 32n) >>> 0;
+  var lo = Number(l & 0xFFFFFFFFn) >>> 0;
+  var bytes = Array.from(src);
+  bytes.push(0x80);
+  var currBits = (bytes.length * 8) % 512;
+  var zeroBits = (currBits <= 448) ? (448 - currBits) : (512 - (currBits - 448));
+  var zeroBytes = (zeroBits / 8) | 0;
+  for (var i = 0; i < zeroBytes; i++) bytes.push(0);
+  bytes.push((hi >>> 24) & 0xFF, (hi >>> 16) & 0xFF, (hi >>> 8) & 0xFF, hi & 0xFF);
+  bytes.push((lo >>> 24) & 0xFF, (lo >>> 16) & 0xFF, (lo >>> 8) & 0xFF, lo & 0xFF);
+  return Uint8Array.from(bytes);
+}
+`;
+  }
+  const code = `${left} = sha256Pad(${right});\n`;
+  return code;
+};
+
+javascriptGenerator.forBlock['crypto_sha256_pad_hex'] = function(block) {
+  const left = javascriptGenerator.valueToCode(block, 'LEFT', javascriptGenerator.ORDER_ATOMIC) || 'm_padded';
+  const right = javascriptGenerator.valueToCode(block, 'RIGHT', javascriptGenerator.ORDER_ATOMIC) || 'hexstr';
+  if (!javascriptGenerator.definitions_) javascriptGenerator.definitions_ = {};
+  // 确保注入了 sha256Pad
+  if (!javascriptGenerator.definitions_['sha256_pad_helper_js']) {
+    javascriptGenerator.definitions_['sha256_pad_helper_js'] = `
+function sha256Pad(m){
+  var src;
+  if (m instanceof Uint8Array) {
+    src = m;
+  } else if (typeof m === 'string') {
+    src = new TextEncoder().encode(m);
+  } else if (Array.isArray(m)) {
+    src = Uint8Array.from(m);
+  } else {
+    src = Uint8Array.from([]);
+  }
+  var byteLen = src.length;
+  var l = BigInt(byteLen) * 8n;
+  var hi = Number(l >> 32n) >>> 0;
+  var lo = Number(l & 0xFFFFFFFFn) >>> 0;
+  var bytes = Array.from(src);
+  bytes.push(0x80);
+  var currBits = (bytes.length * 8) % 512;
+  var zeroBits = (currBits <= 448) ? (448 - currBits) : (512 - (currBits - 448));
+  var zeroBytes = (zeroBits / 8) | 0;
+  for (var i = 0; i < zeroBytes; i++) bytes.push(0);
+  bytes.push((hi >>> 24) & 0xFF, (hi >>> 16) & 0xFF, (hi >>> 8) & 0xFF, hi & 0xFF);
+  bytes.push((lo >>> 24) & 0xFF, (lo >>> 16) & 0xFF, (lo >>> 8) & 0xFF, lo & 0xFF);
+  return Uint8Array.from(bytes);
+}
+`;
+  }
+  // 确保注入了 hexToBytes
+  if (!javascriptGenerator.definitions_['hex_to_bytes_helper']) {
+    javascriptGenerator.definitions_['hex_to_bytes_helper'] = `
+function hexToBytes(hex){
+  hex = String(hex).replace(/\\s+/g,'');
+  if (hex.length % 2 !== 0) throw new Error('hex length must be even');
+  var out = new Uint8Array(hex.length/2);
+  for (var i=0;i<out.length;i++) {
+    var b = parseInt(hex.substr(i*2,2),16);
+    if (Number.isNaN(b)) throw new Error('invalid hex at position '+(i*2));
+    out[i] = b;
+  }
+  return out;
+}
+`;
+  }
+  const code = `${left} = sha256Pad(hexToBytes(${right}));\n`;
+  return code;
+};
 
 // 可插入表达式块生成器
 javascriptGenerator.forBlock['crypto_expr_infix'] = function(block) {
