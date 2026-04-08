@@ -640,6 +640,14 @@ pythonGenerator.forBlock['crypto_convert_to_int'] = function(block) {
 // 保持生成代码原样输出，不再自动包装 primitive_hash
 const _origFinish = pythonGenerator.finish;
 pythonGenerator.finish = function(code) {
-  const cleaned = (code || '').split('\n').filter(l => !/^\s*print\(/.test(l.trim())).join('\n');
-  return _origFinish ? _origFinish.call(this, cleaned) : cleaned;
+  // 取消强制删除 print 语句的逻辑，恢复标准输出
+  return _origFinish ? _origFinish.call(this, code) : code;
+};
+
+// 补齐原生 text 模块的生成逻辑（防止某些情况未挂载标准库）
+pythonGenerator.forBlock['text'] = function(block) {
+  const textValue = block.getFieldValue('TEXT') || '';
+  // Python 字符串转义
+  const code = JSON.stringify(textValue);
+  return [code, pythonGenerator.ORDER_ATOMIC];
 };
