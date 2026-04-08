@@ -27,7 +27,7 @@
 
       <div class="menu-group">
         <label class="menu-label">语言</label>
-        <el-select v-model="lang" class="selector-select" size="large" popper-class="blockly-select-popper">
+        <el-select v-model="lang" @change="onLanguageChange" class="selector-select" size="large" popper-class="blockly-select-popper">
           <el-option label="MCL" value="mcl" />
           <el-option label="Python" value="python" />
           <el-option label="JavaScript" value="javascript" />
@@ -36,7 +36,7 @@
 
       <div class="menu-group">
         <label class="menu-label">算法类型</label>
-        <el-select v-model="algoType" class="selector-select" size="large" popper-class="blockly-select-popper">
+        <el-select v-model="algoType" @change="onAlgoTypeChange" class="selector-select" size="large" popper-class="blockly-select-popper">
           <el-option label="hash" value="hash" />
           <el-option label="block_cipher" value="block_cipher" />
           <el-option label="stream_cipher" value="stream_cipher" />
@@ -110,6 +110,14 @@ const pyodideInstance = ref(null)
 const pyodideLoading = ref(false)
 
 function closeMenus() { openMenu.value = '' }
+
+function onLanguageChange() {
+  onGenerate()
+}
+
+function onAlgoTypeChange() {
+  onGenerate()
+}
 
 function onGenerate() {
   if (!editorRef.value) return
