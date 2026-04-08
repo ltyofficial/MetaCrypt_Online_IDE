@@ -45,7 +45,7 @@
         </el-select>
       </div>
 
-      <button class="primary-btn" @click="onGenerate">生成代码</button>
+      <button class="primary-btn" @click="runCode">运行</button>
     </div>
   </div>
     <div class="content">
@@ -64,6 +64,17 @@
         <div class="name-actions">
           <button class="btn" @click="cancelNameDialog">取消</button>
           <button class="btn" @click="confirmNameAndSave">确认并保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 运行结果弹窗 -->
+    <div v-if="showRunDialog" class="run-dialog-overlay" @click.self="showRunDialog = false">
+      <div class="run-dialog">
+        <h4>运行结果</h4>
+        <pre class="run-output">{{ runResult }}</pre>
+        <div class="name-actions" style="margin-top: 15px;">
+          <button class="btn" @click="showRunDialog = false">关闭</button>
         </div>
       </div>
     </div>
@@ -91,6 +102,12 @@ const showNameDialog = ref(false)
 const nameInput = ref('')
 const algoType = ref('unknown')
 const primitiveName = ref('')
+
+const showRunDialog = ref(false)
+const runResult = ref('')
+const pyodideReady = ref(false)
+const pyodideInstance = ref(null)
+const pyodideLoading = ref(false)
 
 function closeMenus() { openMenu.value = '' }
 
@@ -245,7 +262,14 @@ async function doSave(isAuto) {
   }
 }
 
-function onWorkspaceCode(code) { scheduleAutoSave() }
+function onWorkspaceCode(code) {
+  if (lang.value === 'python') {
+    text.value = injectPrimitives(code, algoType.value)
+  } else {
+    text.value = code
+  }
+  scheduleAutoSave()
+}
 function onWorkspaceXml(xml) { scheduleAutoSave() }
 
 function runAutoInference() {
@@ -308,6 +332,114 @@ function collectPrimitiveCandidates(py, typeHint) {
   return out
 }
 
+// 初始化Pyodide
+const initPyodide = async () => {
+  if (pyodideReady.value || pyodideLoading.value) return;
+  pyodideLoading.value = true;
+  try {
+    // 依赖 index.html 引入的 pyodide.js
+    if (typeof loadPyodide === 'undefined') {
+      throw new Error('Pyodide 脚本尚未加载完成，请刷新页面重试');
+    }
+    pyodideInstance.value = await loadPyodide();
+    pyodideReady.value = true;
+    console.log('Pyodide初始化成功');
+  } catch (error) {
+    console.error('Pyodide初始化失败:', error);
+    throw error;
+  } finally {
+    pyodideLoading.value = false;
+  }
+};
+
+// 运行代码统筹函数
+async function runCode() {
+  if (lang.value === 'mcl') {
+    alert('MCL 语言是中间表示语言，无法在浏览器中直接运行，请生成 JS 或 Python 代码。');
+    return;
+  }
+
+  // 生成最新代码
+  onGenerate();
+  const codeStr = text.value;
+
+  if (lang.value === 'javascript') {
+    runJsCode(codeStr);
+  } else if (lang.value === 'python') {
+    await runPythonCode(codeStr);
+  }
+}
+
+// 运行 JS 代码
+function runJsCode(codeStr) {
+  let output = '';
+  const originalLog = console.log;
+  console.log = function(...args) {
+    output += args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ') + '\n';
+    originalLog.apply(console, args);
+  };
+  try {
+    // eslint-disable-next-line no-eval
+    const result = eval(codeStr);
+    if (result !== undefined) {
+      output += String(result) + '\n';
+    }
+    runResult.value = output || '[无输出]';
+  } catch (e) {
+    runResult.value = '错误: ' + e.message;
+  }
+  console.log = originalLog;
+  showRunDialog.value = true;
+}
+
+// 运行 Python 代码
+async function runPythonCode(codeStr) {
+  if (!pyodideReady.value) {
+    runResult.value = '正在初始化 Python 环境，请稍候...\n这可能需要几秒钟时间。';
+    showRunDialog.value = true;
+    try {
+      await initPyodide();
+    } catch (error) {
+      runResult.value = 'Python 环境初始化失败: ' + error.message;
+      return;
+    }
+    if (!pyodideReady.value) {
+      runResult.value = 'Python 环境初始化失败';
+      return;
+    }
+  }
+
+  let output = '';
+  try {
+    // 重定向 Python 的 print 输出
+    pyodideInstance.value.runPython(`
+import sys
+from io import StringIO
+sys.stdout = StringIO()
+    `);
+    
+    // 运行用户代码
+    const result = pyodideInstance.value.runPython(codeStr);
+    
+    // 获取 print 输出
+    const stdout = pyodideInstance.value.runPython('sys.stdout.getvalue()');
+    if (stdout) {
+      output += stdout;
+    }
+    
+    // 如果有返回值，也显示出来
+    if (result !== undefined && result !== null) {
+      output += String(result) + '\n';
+    }
+    
+    runResult.value = output || '[无输出]';
+  } catch (error) {
+    runResult.value = '错误: ' + error.message;
+  }
+  
+  showRunDialog.value = true;
+}
+
 onMounted(() => { loadProject() })
 onMounted(() => { document.addEventListener('click', closeMenus) })
 onUnmounted(() => { document.removeEventListener('click', closeMenus) })
@@ -357,5 +489,44 @@ onUnmounted(() => { document.removeEventListener('click', closeMenus) })
 .name-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
 .btn { padding:8px 12px; border-radius:10px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); cursor:pointer; }
 .btn:hover { background: var(--el-fill-color-light); }
+
+/* 运行弹窗样式 */
+.run-dialog-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+
+.run-dialog {
+  background: #fff;
+  padding: 24px 20px 16px 20px;
+  border-radius: 8px;
+  min-width: 400px;
+  max-width: 80vw;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.18);
+}
+
+.run-dialog h4 {
+  margin-top: 0;
+  margin-bottom: 10px;
+  color: #333;
+}
+
+.run-dialog .run-output {
+  background: #282c34;
+  color: #abb2bf;
+  padding: 10px;
+  border-radius: 4px;
+  max-height: 400px;
+  overflow: auto;
+  font-family: "Consolas", "Fira Code", monospace;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 @media (max-width: 1200px) { .content { grid-template-columns: 1fr; } .right { height:320px; } .code { height:300px; } }
 </style>
