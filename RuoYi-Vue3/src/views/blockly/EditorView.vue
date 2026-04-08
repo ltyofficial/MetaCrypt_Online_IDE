@@ -243,8 +243,8 @@ async function doSave(isAuto) {
     saving.value = true
     const pid = ensureProjectId()
     let pyCode = editorRef.value.generateCode('python') || ''
-    // 移除后端的包裹存储，直接存原生代码
-    // pyCode = injectPrimitives(pyCode, algoType.value)
+    // 恢复后端的包裹存储，对接测评环境
+    pyCode = injectPrimitives(pyCode, algoType.value)
     const jsCode = editorRef.value.generateCode('javascript') || ''
     const mclCode = editorRef.value.generateCode('mcl') || ''
     const xmlText = (editorRef.value.getXmlText && editorRef.value.getXmlText()) || text.value || ''
