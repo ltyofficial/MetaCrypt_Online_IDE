@@ -1,0 +1,40 @@
+owl:
+  name: 'ruoyi-vue-flask'
+  version: '1.0.0'
+  author: 'shaw'
+  host: 'localhost'
+  port: 9001
+  api:
+    version: '/'
+  env: 'dev'
+  profile: ruoyi
+
+flask:
+  secret_key: 'your_secret_key'
+  debug: false
+  testing: false
+  CORS_ORIGINS: '*'
+  SQLALCHEMY_DATABASE_URI: 'mysql+pymysql://root:123456@localhost:3306/metacrypto?charset=utf8mb4'
+  SQLALCHEMY_TRACK_MODIFICATIONS: true
+  SQLALCHEMY_ECHO: false
+  SQLALCHEMY_POOL_SIZE: 5
+  SQLALCHEMY_POOL_TIMEOUT: 10
+  SQLALCHEMY_POOL_RECYCLE: 500
+  REDIS_URL: "redis://localhost:6379?db=1"
+
+token:
+    header: 'Authorization'
+    secret: 'abcdefghijklmnopqrstuvwxyz'
+    expireTime: 30
+
+mail:
+  host: 'smtp.163.com'
+  port: 465
+  user: 'metacrypto_online@163.com'
+  password: 'VFhHpeG2xchQRieL'
+  use_ssl: true
+  from: 'metacrypto_online@163.com'
+  from_name: 'MetaCryptoOnline'
+  verify_base_url: 'http://localhost:5173'
+  verify_token_ttl_minutes: 30
+  enable_email_verify: true

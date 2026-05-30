@@ -1,0 +1,33 @@
+MetaCrypt Online IDE
+
+Copyright (c) 2026
+Zhang Lei (张磊)
+Luo Tianyu (罗天宇)
+Ding Tianyu (丁天宇)
+Xiao Chaoen (肖超恩)
+Wang Jianxin (王建新)
+
+This repository is distributed under the GNU Affero General Public License,
+Version 3.0 or any later version. See the root LICENSE file for the full text.
+
+This repository includes and adapts third-party open-source components whose
+original copyright and license notices must be preserved.
+
+Included third-party components known at repository release time include:
+
+1. RuoYi-Vue3
+   - Preserved license file: RuoYi-Vue3/LICENSE
+   - Preserved as an upstream third-party notice within this repository
+
+2. ruoyi-vue-flask-master
+   - Preserved license file: ruoyi-vue-flask-master/LICENSE
+   - Preserved as an upstream third-party notice within this repository
+
+The presence of this NOTICE file does not replace or supersede the original
+license texts of included third-party components. Redistribution of this
+repository should preserve:
+
+- the root LICENSE file
+- this NOTICE file
+- the COPYRIGHT file
+- preserved third-party license notices in subdirectories

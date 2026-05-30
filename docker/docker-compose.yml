@@ -1,0 +1,63 @@
+services:
+  mysql:
+    image: mysql:8
+    container_name: mc-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: 555666
+      MYSQL_DATABASE: ruoyi2owl
+      TZ: Asia/Shanghai
+    volumes:
+      - ../mysql-data:/var/lib/mysql
+      - ../ruoyi-vue-flask-master/sql:/docker-entrypoint-initdb.d
+    ports:
+      - "3307:3306"
+
+  redis:
+    image: redis:7
+    container_name: mc-redis
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ../redis-data:/data
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    container_name: mc-backend
+    restart: always
+    depends_on:
+      - mysql
+      - redis
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASS: 555666
+      DB_NAME: ruoyi2owl
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_ENABLED: "0"
+      MAIL_ENABLE_VERIFY: "true"
+      MAIL_VERIFY_BASE_URL: "http://localhost"
+    ports:
+      - "9001:9001"
+    working_dir: /app
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    container_name: mc-frontend
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "8888:80"
+
+networks:
+  default:
+    driver: bridge
