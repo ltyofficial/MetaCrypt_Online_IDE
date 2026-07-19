@@ -1,0 +1,29 @@
+MetaCrypt Online IDE
+Copyright (c) 2026
+
+Primary copyright holders for this repository release:
+
+- Zhang Lei (张磊)
+- Luo Tianyu (罗天宇)
+- Ding Tianyu (丁天宇)
+- Xiao Chaoen (肖超恩)
+- Wang Jianxin (王建新)
+
+The overall repository release is distributed under the GNU Affero General
+Public License, Version 3.0 or any later version.
+
+This repository also contains or adapts third-party materials whose original
+copyright ownership remains with their respective authors or upstream projects.
+Such materials include preserved notices in:
+
+- RuoYi-Vue3/LICENSE
+- ruoyi-vue-flask-master/LICENSE
+
+Accordingly:
+
+- copyright in original MetaCrypt-specific modifications and integration work
+  is claimed by the above-listed authors
+- copyright in preserved upstream third-party materials remains with the
+  respective original right holders
+- all redistributions should retain both the root project notices and the
+  preserved third-party notices

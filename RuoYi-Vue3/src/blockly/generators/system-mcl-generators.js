@@ -4,7 +4,9 @@
  */
 
 import MCL from '../blockly-mcl.js';
-import { Names } from 'blockly/core';
+import * as BlocklyCore from 'blockly/core';
+
+const Names = BlocklyCore.Names;
 
 // ===== 逻辑模块 =====
 
@@ -419,8 +421,20 @@ MCL.forBlock['lists_repeat'] = function(block) {
 MCL.forBlock['procedures_defnoreturn'] = function(block) {
   const funcName = block.getFieldValue('NAME');
   const statements = MCL.statementToCode(block, 'STACK');
-  
-  var code = 'DEFINE FUNCTION ' + funcName + '():\n' + statements + 'END FUNCTION\n';
+
+  let args = [];
+  if (Array.isArray(block.arguments_) && block.arguments_.length > 0) {
+    args = block.arguments_;
+  } else if (typeof block.getVars === 'function') {
+    const variables = block.getVars();
+    for (let i = 0; i < variables.length; i++) {
+      const v = block.workspace?.getVariableById?.(variables[i]);
+      args.push(v ? v.name : 'var' + i);
+    }
+  }
+  const argsString = args.join(', ');
+
+  var code = 'DEFINE FUNCTION ' + funcName + '(' + argsString + '):\n' + statements + 'END FUNCTION\n';
   return code;
 };
 
@@ -429,21 +443,45 @@ MCL.forBlock['procedures_defreturn'] = function(block) {
   const funcName = block.getFieldValue('NAME');
   const statements = MCL.statementToCode(block, 'STACK');
   const returnValue = MCL.valueToCode(block, 'RETURN', MCL.ORDER_ATOMIC) || 'NULL';
-  
-  var code = 'DEFINE FUNCTION ' + funcName + '():\n' + statements + 'RETURN ' + returnValue + '\nEND FUNCTION\n';
+
+  let args = [];
+  if (Array.isArray(block.arguments_) && block.arguments_.length > 0) {
+    args = block.arguments_;
+  } else if (typeof block.getVars === 'function') {
+    const variables = block.getVars();
+    for (let i = 0; i < variables.length; i++) {
+      const v = block.workspace?.getVariableById?.(variables[i]);
+      args.push(v ? v.name : 'var' + i);
+    }
+  }
+  const argsString = args.join(', ');
+
+  var code = 'DEFINE FUNCTION ' + funcName + '(' + argsString + '):\n' + statements + 'RETURN ' + returnValue + '\nEND FUNCTION\n';
   return code;
 };
 
 // 函数调用
 MCL.forBlock['procedures_callnoreturn'] = function(block) {
   const funcName = block.getFieldValue('NAME');
-  return 'CALL FUNCTION ' + funcName + '()\n';
+  const args = [];
+  let i = 0;
+  while (block.getInput('ARG' + i)) {
+    args.push(MCL.valueToCode(block, 'ARG' + i, MCL.ORDER_NONE) || 'NULL');
+    i++;
+  }
+  return 'CALL FUNCTION ' + funcName + '(' + args.join(', ') + ')\n';
 };
 
 // 带返回值的函数调用
 MCL.forBlock['procedures_callreturn'] = function(block) {
   const funcName = block.getFieldValue('NAME');
-  return ['CALL FUNCTION ' + funcName + '()', MCL.ORDER_FUNCTION_CALL];
+  const args = [];
+  let i = 0;
+  while (block.getInput('ARG' + i)) {
+    args.push(MCL.valueToCode(block, 'ARG' + i, MCL.ORDER_NONE) || 'NULL');
+    i++;
+  }
+  return ['CALL FUNCTION ' + funcName + '(' + args.join(', ') + ')', MCL.ORDER_FUNCTION_CALL];
 };
 
 // 返回语句

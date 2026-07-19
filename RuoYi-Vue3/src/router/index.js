@@ -72,7 +72,20 @@ export const constantRoutes = [
         path: '/index',
         component: () => import('@/views/index'),
         name: 'Index',
-        meta: { title: '首页', icon: 'dashboard', affix: true }
+        meta: { title: 'Home', icon: 'dashboard', affix: true }
+      }
+    ]
+  },
+  {
+    path: '/docs',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/docs/index.vue'),
+        name: 'Docs',
+        meta: { title: 'Docs', icon: 'documentation' }
       }
     ]
   },
@@ -89,8 +102,7 @@ export const constantRoutes = [
         meta: { title: '个人中心', icon: 'user' }
       }
     ]
-  }
-  ,
+  },
   {
     path: '/blockly',
     component: Layout,
@@ -100,41 +112,11 @@ export const constantRoutes = [
         path: 'index',
         component: () => import('@/views/blockly/EditorView.vue'),
         name: 'BlocklyEditor',
-        meta: { title: 'Blockly', icon: 'dashboard' }
+        meta: { title: 'Blockly', icon: 'build' }
       }
     ]
   }
 ]
-
-// 资源与任务作为一级菜单
-constantRoutes.push(
-  {
-    path: '/resources',
-    component: Layout,
-    redirect: '/resources/index',
-    children: [
-      {
-        path: 'index',
-        component: () => import('@/views/blockly/ResourcesView.vue'),
-        name: 'Resources',
-        meta: { title: '资源', icon: 'component' }
-      }
-    ]
-  },
-  {
-    path: '/tasks',
-    component: Layout,
-    redirect: '/tasks/index',
-    children: [
-      {
-        path: 'index',
-        component: () => import('@/views/blockly/TasksView.vue'),
-        name: 'Tasks',
-        meta: { title: '任务', icon: 'list' }
-      }
-    ]
-  }
-)
 
 // 动态路由，基于用户权限动态去加载
 export const dynamicRoutes = [

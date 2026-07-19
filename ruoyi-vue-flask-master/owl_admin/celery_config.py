@@ -48,7 +48,6 @@ worker_concurrency = int(os.environ.get('CELERY_CONCURRENCY', os.cpu_count() or 
 worker_max_tasks_per_child = 100
 
 # Task Routes - Multi-queue distributed routing
-# Legacy mode: CELERY_LEGACY_QUEUE=1 routes all to 'randomness' queue
 task_routes = {
     # Dynamic routing handled by task_routing.py, not static routes here
 }
@@ -61,14 +60,9 @@ task_queues_config = {
     'gpu_low': {'routing_key': 'gpu.low'},
     'cpu_high': {'routing_key': 'cpu.high'},
     'cpu_default': {'routing_key': 'cpu.default'},
-    'randomness': {'routing_key': 'randomness'},  # Legacy compatibility
     'default': {'routing_key': 'default'},
 }
 
 # Beat Schedule
 beat_schedule = {
-    'detect-orphan-tasks': {
-        'task': 'owl_admin.tasks.maintenance_tasks.detect_orphan_tasks',
-        'schedule': 300.0,
-    },
 }

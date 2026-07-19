@@ -102,7 +102,7 @@ service.interceptors.response.use(res => {
       return Promise.reject(new Error(msg))
     } else if (code !== 200) {
       const url = (res.config && res.config.url) || ''
-      if (url.startsWith('/blockly/project/get/') || url.startsWith('/blockly/randomness/status/') || url.startsWith('/blockly/randomness/result/')) {
+      if (url.startsWith('/blockly/project/get/')) {
         return Promise.reject(new Error(msg))
       }
       ElNotification.error({ title: msg })

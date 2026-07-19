@@ -1,14 +1,14 @@
 <template>
   <div class="register">
     <el-form ref="registerRef" :model="registerForm" :rules="registerRules" class="register-form">
-      <h3 class="title">注册账号</h3>
+      <h3 class="title">Create Account</h3>
       <el-form-item prop="email">
         <el-input 
           v-model="registerForm.email" 
           type="text" 
           size="large" 
           auto-complete="off" 
-          placeholder="请输入邮箱"
+          placeholder="Email"
         >
           <template #prefix><svg-icon icon-class="email" class="el-input__icon input-icon" /></template>
         </el-input>
@@ -19,7 +19,7 @@
           :type="passwordType"
           size="large" 
           auto-complete="off"
-          placeholder="请输入密码"
+          placeholder="Password"
           @keyup.enter="handleRegister"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
@@ -41,7 +41,7 @@
           :type="confirmPasswordType"
           size="large" 
           auto-complete="off"
-          placeholder="请确认密码"
+          placeholder="Confirm Password"
           @keyup.enter="handleRegister"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
@@ -62,7 +62,7 @@
           size="large" 
           v-model="registerForm.code"
           auto-complete="off"
-          placeholder="验证码"
+          placeholder="Captcha"
           style="width: 63%"
           @keyup.enter="handleRegister"
         >
@@ -80,17 +80,17 @@
           style="width:100%;"
           @click.prevent="handleRegister"
         >
-          <span v-if="!loading">注 册</span>
-          <span v-else>注 册 中...</span>
+          <span v-if="!loading">Register</span>
+          <span v-else>Registering...</span>
         </el-button>
         <div style="float: right;">
-          <router-link class="link-type" :to="'/login'">使用已有账户登录</router-link>
+          <router-link class="link-type" :to="'/login'">Back to Login</router-link>
         </div>
       </el-form-item>
     </el-form>
-    <!--  底部  -->
+    <!-- Footer -->
     <div class="el-register-footer">
-      <span>Copyright © 2018-2025 ruoyi.vip All Rights Reserved.</span>
+      <span>Copyright © 2025 MetaCrypt. All Rights Reserved.</span>
     </div>
   </div>
 </template>
@@ -114,7 +114,7 @@ const registerForm = ref({
 
 const equalToPassword = (rule, value, callback) => {
   if (registerForm.value.password !== value) {
-    callback(new Error("两次输入的密码不一致"))
+    callback(new Error("The two passwords do not match"))
   } else {
     callback()
   }
@@ -122,19 +122,19 @@ const equalToPassword = (rule, value, callback) => {
 
 const registerRules = {
   email: [
-    { required: true, trigger: "blur", message: "请输入您的邮箱" },
-    { type: "email", message: "请输入正确的邮箱地址", trigger: ["blur", "change"] }
+    { required: true, trigger: "blur", message: "Please enter your email" },
+    { type: "email", message: "Please enter a valid email address", trigger: ["blur", "change"] }
   ],
   password: [
-    { required: true, trigger: "blur", message: "请输入您的密码" },
-    { min: 5, max: 20, message: "用户密码长度必须介于 5 和 20 之间", trigger: "blur" },
-    { pattern: /^[^<>"'|\\]+$/, message: "不能包含非法字符：< > \" ' \\\ |", trigger: "blur" }
+    { required: true, trigger: "blur", message: "Please enter your password" },
+    { min: 5, max: 20, message: "Password length must be between 5 and 20 characters", trigger: "blur" },
+    { pattern: /^[^<>"'|\\]+$/, message: "Password cannot contain invalid characters: < > \" ' \\ |", trigger: "blur" }
   ],
   confirmPassword: [
-    { required: true, trigger: "blur", message: "请再次输入您的密码" },
+    { required: true, trigger: "blur", message: "Please confirm your password" },
     { required: true, validator: equalToPassword, trigger: "blur" }
   ],
-  code: [{ required: true, trigger: "change", message: "请输入验证码" }]
+  code: [{ required: true, trigger: "change", message: "Please enter the captcha" }]
 }
 
 const codeUrl = ref("")

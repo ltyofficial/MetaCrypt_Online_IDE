@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="blockly-editor">
     <div ref="blocklyDiv" class="blockly-workspace"></div>
   </div>
@@ -6,14 +6,14 @@
 
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import * as Blockly from 'blockly/core'
+import * as Blockly from 'blockly'
 import 'blockly/blocks'
 import { javascriptGenerator } from 'blockly/javascript'
 import { pythonGenerator } from 'blockly/python'
 import MCL from '@/blockly/blockly-mcl.js'
 import { applyAllPatches } from '@/blockly/utils/blockly-patches.js'
 
-// 引入自定义积木与生成器
+// 寮曞叆鑷畾涔夌Н鏈ㄤ笌鐢熸垚鍣?
 import '@/blockly/blocks/crypto-blocks.js'
 import '@/blockly/generators/crypto-mcl-generators.js'
 import '@/blockly/generators/system-mcl-generators.js'
@@ -21,226 +21,236 @@ import '@/blockly/generators/crypto-python-generators.js'
 import '@/blockly/generators/crypto-javascript-generators.js'
 
 
-// 引入已有的生成器定制
+// 寮曞叆宸叉湁鐨勭敓鎴愬櫒瀹氬埗
 import '@/blockly/blockly-javascript-custom.js'
 import '@/blockly/blockly-python-custom.js'
 
 const emit = defineEmits(['update:code', 'update:xml'])
 const props = defineProps({
   initialXml: { type: String, default: '<xml xmlns="https://developers.google.com/blockly/xml"></xml>' },
-  codeLanguage: { type: String, default: 'mcl' },
-  algorithmType: { type: String, default: 'unknown' }
+  codeLanguage: { type: String, default: 'javascript' }
 })
-
 const blocklyDiv = ref(null)
 let workspace = null
 
-const toolboxXmlOld = `
-<xml xmlns="https://developers.google.com/blockly/xml" style="display: none">
-  <category name="逻辑" colour="#5C81A6">
-    <block type="logic_compare"></block>
-    <block type="logic_operation"></block>
-    <block type="logic_negate"></block>
-    <block type="logic_boolean"></block>
-    <block type="logic_null"></block>
-    <block type="logic_ternary"></block>
-  </category>
-  <category name="循环" colour="#5CA65C">
-    <block type="controls_repeat_ext"></block>
-    <block type="controls_whileUntil"></block>
-    <block type="controls_for"></block>
-    <block type="controls_forEach"></block>
-    <block type="controls_flow_statements"></block>
-  </category>
-  <category name="数学" colour="#5C68A6">
-    <block type="math_number"></block>
-    <block type="math_arithmetic"></block>
-    <block type="math_single"></block>
-    <block type="math_trig"></block>
-    <block type="math_constant"></block>
-    <block type="math_modulo"></block>
-    <block type="math_constrain"></block>
-    <block type="math_random_int"></block>
-    <block type="math_random_float"></block>
-  </category>
-  <category name="文本" colour="#5BA58C">
-    <block type="text"></block>
-    <block type="text_join"></block>
-    <block type="text_append"></block>
-    <block type="text_length"></block>
-    <block type="text_isEmpty"></block>
-    <block type="text_indexOf"></block>
-    <block type="text_charAt"></block>
-    <block type="text_getSubstring"></block>
-    <block type="text_changeCase"></block>
-    <block type="text_trim"></block>
-    <block type="text_print"></block>
-  </category>
-  <category name="列表" colour="#745BA5">
-    <block type="lists_create_with"></block>
-    <block type="lists_create_empty"></block>
-    <block type="lists_repeat"></block>
-    <block type="lists_length"></block>
-    <block type="lists_isEmpty"></block>
-    <block type="lists_indexOf"></block>
-    <block type="lists_getIndex"></block>
-    <block type="lists_setIndex"></block>
-    <block type="lists_getSublist"></block>
-    <block type="lists_split"></block>
-    <block type="lists_sort"></block>
-  </category>
-  <category name="变量" colour="#A65C81" custom="VARIABLE"></category>
-  <category name="函数" colour="#A6745C" custom="PROCEDURE"></category>
-  <category name="密码学" colour="#A65C5C">
-    <!-- 基础与表达式 -->
-    <block type="crypto_number"></block>
-    <block type="crypto_assign"></block>
-    <block type="crypto_expr_infix"></block>
-    <block type="crypto_get_text"></block>
-    <block type="crypto_bitwise_expr"></block>
-    <block type="crypto_bitwise_not32"></block>
-    <block type="crypto_not"></block>
-    <block type="crypto_xor"></block>
-    <block type="crypto_rotate_left"></block>
-    <block type="crypto_logic_compound"></block>
-    <block type="crypto_mod_inverse"></block>
-    <block type="crypto_sbox"></block>
-    <block type="crypto_sbox_def"></block>
-    <block type="crypto_sbox_4x4"></block>
-    <block type="crypto_sbox_8x8"></block>
-    <block type="crypto_sbox_16x16"></block>
-    <block type="crypto_sm4_sbox_sub"></block>
-    <block type="crypto_iterate"></block>
-    <block type="crypto_bit_length"></block>
-    <block type="crypto_partition_to_array"></block>
-    <block type="crypto_convert_to_int"></block>
-    <block type="crypto_load_curve_params"></block>
-    <block type="crypto_load_point"></block>
-    <block type="crypto_point_double"></block>
-    <block type="crypto_ecc_add"></block>
-    <block type="crypto_ecc_multiply"></block>
-    <block type="crypto_sm3_pad_text"></block>
-    <block type="crypto_sm3_pad_hex"></block>
-    <block type="crypto_sm3_pad"></block>
-    <block type="crypto_sm3_compress"></block>
-    <block type="crypto_sha256_pad"></block>
-    <block type="crypto_sha256_pad_hex"></block>
-  </category>
-</xml>`
+const toolbox = {
+  kind: 'categoryToolbox',
+  contents: [
+    {
+      kind: 'category',
+      name: 'Control Flow',
+      colour: '#5C81A6',
+      contents: [
+        { kind: 'block', type: 'logic_compare' },
+        { kind: 'block', type: 'logic_operation' },
+        { kind: 'block', type: 'logic_negate' },
+        { kind: 'block', type: 'logic_boolean' },
+        { kind: 'block', type: 'logic_ternary' },
+        { kind: 'block', type: 'logic_null' },
+        { kind: 'block', type: 'crypto_assign' },
+        { kind: 'block', type: 'controls_if' },
+        { kind: 'block', type: 'controls_repeat_ext' },
+        { kind: 'block', type: 'controls_whileUntil' },
+        { kind: 'block', type: 'controls_for' },
+        { kind: 'block', type: 'controls_forEach' },
+        { kind: 'block', type: 'controls_flow_statements' },
+        { kind: 'block', type: 'crypto_iterate' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Basic Variables',
+      colour: '#A65C81',
+      custom: 'VARIABLE'
+    },
+    {
+      kind: 'category',
+      name: 'Basic Math',
+      colour: '#5C68A6',
+      contents: [
+        { kind: 'block', type: 'math_number' },
+        { kind: 'block', type: 'math_arithmetic' },
+        { kind: 'block', type: 'math_single' },
+        { kind: 'block', type: 'math_trig' },
+        { kind: 'block', type: 'math_constant' },
+        { kind: 'block', type: 'math_number_property' },
+        { kind: 'block', type: 'math_round' },
+        { kind: 'block', type: 'math_modulo' },
+        { kind: 'block', type: 'math_constrain' },
+        { kind: 'block', type: 'math_random_int' },
+        { kind: 'block', type: 'math_random_float' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Array Space',
+      colour: '#745BA5',
+      contents: [
+        { kind: 'block', type: 'lists_create_with' },
+        { kind: 'block', type: 'lists_create_empty' },
+        { kind: 'block', type: 'lists_repeat' },
+        { kind: 'block', type: 'lists_length' },
+        { kind: 'block', type: 'lists_isEmpty' },
+        { kind: 'block', type: 'lists_indexOf' },
+        { kind: 'block', type: 'lists_getIndex' },
+        { kind: 'block', type: 'lists_setIndex' },
+        { kind: 'block', type: 'lists_getSublist' },
+        { kind: 'block', type: 'lists_split' },
+        { kind: 'block', type: 'lists_sort' },
+        { kind: 'block', type: 'crypto_partition_to_array_fast5' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Message Processing Space',
+      colour: '#5BA58C',
+      contents: [
+        { kind: 'block', type: 'text' },
+        { kind: 'block', type: 'crypto_get_text' },
+        { kind: 'block', type: 'text_join' },
+        { kind: 'block', type: 'text_append' },
+        { kind: 'block', type: 'text_length' },
+        { kind: 'block', type: 'text_isEmpty' },
+        { kind: 'block', type: 'text_indexOf' },
+        { kind: 'block', type: 'text_charAt' },
+        { kind: 'block', type: 'text_getSubstring' },
+        { kind: 'block', type: 'text_changeCase' },
+        { kind: 'block', type: 'text_trim' },
+        { kind: 'block', type: 'text_print' },
+        { kind: 'block', type: 'crypto_bit_length' },
+        { kind: 'block', type: 'crypto_convert_to_int' },
+        { kind: 'block', type: 'crypto_hex_concat' },
+        { kind: 'block', type: 'crypto_hex_concat_many' },
+        { kind: 'block', type: 'crypto_int_to_hex_fixed' },
+        { kind: 'block', type: 'crypto_hex_to_int' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Logic Operations Units',
+      colour: '#5CA65C',
+      contents: [
+        { kind: 'block', type: 'crypto_expr_infix' },
+        { kind: 'block', type: 'crypto_bitwise_expr' },
+        { kind: 'block', type: 'crypto_bitwise_not32' },
+        { kind: 'block', type: 'crypto_not' },
+        { kind: 'block', type: 'crypto_xor' },
+        { kind: 'block', type: 'crypto_logic_compound' },
+        { kind: 'block', type: 'crypto_rotate_left' },
+        { kind: 'block', type: 'crypto_rotate_left_op' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Nonlinear Operation Units',
+      colour: '#A65C5C',
+      contents: [
+        { kind: 'block', type: 'crypto_sbox' },
+        { kind: 'block', type: 'crypto_sbox_def' },
+        { kind: 'block', type: 'crypto_sbox_8x8' },
+        { kind: 'block', type: 'crypto_sbox_16x16' },
+        { kind: 'block', type: 'crypto_sbox_configurable' },
+        { kind: 'block', type: 'crypto_sm4_sbox_sub' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Hash & Padding Units',
+      colour: '#8E44AD',
+      contents: [
+        { kind: 'block', type: 'crypto_sm3_pad' },
+        //{ kind: 'block', type: 'crypto_sm3_pad_hex' },
+        { kind: 'block', type: 'crypto_sm3_pad_hex_fast' },
+        //{ kind: 'block', type: 'crypto_sm3_pad_hex_fast2' },
+        { kind: 'block', type: 'crypto_group_count_fast' },
+        { kind: 'block', type: 'crypto_sm3_compress' },
+        //{ kind: 'block', type: 'crypto_sha256_pad' },
+        //{ kind: 'block', type: 'crypto_sha256_pad_hex' },
+        { kind: 'block', type: 'crypto_words_to_hex_8x32' },
+        { kind: 'block', type: 'crypto_sm2_za_build' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Number Theory & Key Derivation',
+      colour: '#D35400',
+      contents: [
+        { kind: 'block', type: 'crypto_mod_inverse' },
+        { kind: 'block', type: 'crypto_mod_n_normalize' },
+        { kind: 'block', type: 'crypto_hash_hex_to_int_mod_n' },
+        { kind: 'block', type: 'crypto_random_scalar_mod_n' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Elliptic Curve Operations',
+      colour: '#16A085',
+      contents: [
+        { kind: 'block', type: 'crypto_load_curve_params' },
+        { kind: 'block', type: 'crypto_load_point' },
+        { kind: 'block', type: 'crypto_point_get_x' },
+        { kind: 'block', type: 'crypto_point_get_y' },
+        { kind: 'block', type: 'crypto_point_is_on_curve' },
+        { kind: 'block', type: 'crypto_point_is_infinity' },
+        { kind: 'block', type: 'crypto_point_double' },
+        { kind: 'block', type: 'crypto_ecc_add' },
+        { kind: 'block', type: 'crypto_ecc_multiply' },
+        { kind: 'block', type: 'crypto_ecdh_public_key' },
+        { kind: 'block', type: 'crypto_ecdh_shared_key' },
+        { kind: 'block', type: 'crypto_sm2_sign' },
+        { kind: 'block', type: 'crypto_sm2_verify' }
+      ]
+    },
+    {
+      kind: 'category',
+      name: 'Function Encapsulation',
+      colour: '#A6745C',
+      custom: 'PROCEDURE'
+    }
+  ]
+}
 
-const toolboxXml = `
-<xml xmlns="https://developers.google.com/blockly/xml" style="display: none">
-  <category name="控制流编排" colour="#5C81A6">
-    <block type="logic_compare"></block>
-    <block type="logic_operation"></block>
-    <block type="logic_negate"></block>
-    <block type="logic_boolean"></block>
-    <block type="logic_ternary"></block>
-    <block type="logic_null"></block>
-    <block type="crypto_assign"></block>
-    <block type="controls_repeat_ext"></block>
-    <block type="controls_whileUntil"></block>
-    <block type="controls_for"></block>
-    <block type="controls_forEach"></block>
-    <block type="controls_flow_statements"></block>
-    <block type="crypto_iterate"></block>
-  </category>
-  <category name="基础变量" colour="#A65C81" custom="VARIABLE">
-    <block type="crypto_number"></block>
-  </category>
-  <category name="基础数学" colour="#5C68A6">
-    <block type="math_number"></block>
-    <block type="math_arithmetic"></block>
-    <block type="math_single"></block>
-    <block type="math_trig"></block>
-    <block type="math_constant"></block>
-    <block type="math_modulo"></block>
-    <block type="math_constrain"></block>
-    <block type="math_random_int"></block>
-    <block type="math_random_float"></block>
-  </category>
-  <category name="数组空间" colour="#745BA5">
-    <block type="lists_create_with"></block>
-    <block type="lists_create_empty"></block>
-    <block type="lists_repeat"></block>
-    <block type="lists_length"></block>
-    <block type="lists_isEmpty"></block>
-    <block type="lists_indexOf"></block>
-    <block type="lists_getIndex"></block>
-    <block type="lists_setIndex"></block>
-    <block type="lists_getSublist"></block>
-    <block type="lists_split"></block>
-    <block type="lists_sort"></block>
-    <block type="crypto_partition_to_array"></block>
-  </category>
-  <category name="消息处理空间" colour="#5BA58C">
-    <block type="text"></block>
-    <block type="crypto_get_text"></block>
-    <block type="text_join"></block>
-    <block type="text_append"></block>
-    <block type="text_length"></block>
-    <block type="text_isEmpty"></block>
-    <block type="text_indexOf"></block>
-    <block type="text_charAt"></block>
-    <block type="text_getSubstring"></block>
-    <block type="text_changeCase"></block>
-    <block type="text_trim"></block>
-    <block type="text_print"></block>
-    <block type="crypto_bit_length"></block>
-    <block type="crypto_convert_to_int"></block>
-  </category>
-  <category name="逻辑运算单元" colour="#5CA65C">
-    <block type="crypto_expr_infix"></block>
-    <block type="crypto_bitwise_expr"></block>
-    <block type="crypto_bitwise_not32"></block>
-    <block type="crypto_not"></block>
-    <block type="crypto_xor"></block>
-    <block type="crypto_logic_compound"></block>
-    <block type="crypto_rotate_left"></block>
-    <block type="crypto_rotate_left_op"></block>
-  </category>
-  <category name="非线性运算单元" colour="#A65C5C">
-    <block type="crypto_sbox"></block>
-    <block type="crypto_sbox_def"></block>
-    <block type="crypto_sbox_4x4"></block>
-    <block type="crypto_sbox_8x8"></block>
-    <block type="crypto_sbox_16x16"></block>
-    <block type="crypto_sbox_configurable"></block>
-    <block type="crypto_sm4_sbox_sub"></block>
-  </category>
-  <category name="哈希与填充单元" colour="#8E44AD">
-    <block type="crypto_sm3_pad_text"></block>
-    <block type="crypto_sm3_pad_hex"></block>
-    <block type="crypto_sm3_pad"></block>
-    <block type="crypto_sm3_compress"></block>
-    <block type="crypto_sha256_pad"></block>
-    <block type="crypto_sha256_pad_hex"></block>
-  </category>
-  <category name="数论与密钥推导单元" colour="#D35400">
-    <block type="crypto_mod_inverse"></block>
-  </category>
-  <category name="椭圆曲线运算单元" colour="#16A085">
-    <block type="crypto_load_curve_params"></block>
-    <block type="crypto_load_point"></block>
-    <block type="crypto_point_double"></block>
-    <block type="crypto_ecc_add"></block>
-    <block type="crypto_ecc_multiply"></block>
-  </category>
-  <category name="函数封装空间" colour="#A6745C" custom="PROCEDURE"></category>
-</xml>`
+const theme = Blockly.Theme.defineTheme('customTheme', {
+  base: Blockly.Themes.Classic,
+  componentStyles: {
+    workspaceBackgroundColour: '#ffffff',
+    toolboxBackgroundColour: '#F9F9F9',
+    toolboxForegroundColour: '#1C313A',
+    flyoutBackgroundColour: '#F0F0F0',
+    flyoutForegroundColour: '#1C313A',
+    flyoutOpacity: 0.9,
+    scrollbarColour: '#CCDAE0',
+    scrollbarOpacity: 0.8
+  }
+})
 
 function initWorkspace() {
-  applyAllPatches(Blockly)
   workspace = Blockly.inject(blocklyDiv.value, {
-    toolbox: toolboxXml,
-    renderer: 'zelos',
-    media: '/blockly/media/',
-    theme: Blockly.Themes.Classic,
+    toolbox: toolbox,
+    theme: theme,
     scrollbars: true,
+    move: {
+      scrollbars: true,
+      drag: true,
+      wheel: true
+    },
+    grid: {
+      spacing: 20,
+      length: 3,
+      colour: '#ccc',
+      snap: false
+    },
+    zoom: {
+      controls: true,
+      wheel: true,
+      startScale: 1,
+      maxScale: 3,
+      minScale: 0.3,
+      scaleSpeed: 1.2
+    },
     trashcan: true,
     comments: true,
-    sounds: false,
-    zoom: { controls: true, wheel: true, startScale: 1, maxScale: 2, minScale: 0.5, scaleSpeed: 1.1 },
+    sounds: false
   })
 
   let updateTimeout = null
@@ -257,7 +267,7 @@ function initWorkspace() {
           : Blockly.Xml.domToText(xmlDom)
         emit('update:xml', xmlText)
       } catch (e) {
-        emit('update:xml', '<!-- XML生成失败 -->')
+        emit('update:xml', '<!-- XML鐢熸垚澶辫触 -->')
       }
       updateTimeout = null
     }, isDrag ? 500 : 150)
@@ -270,10 +280,8 @@ function initWorkspace() {
 
 function generateCode(lang = 'mcl') {
   if (!workspace) return ''
-  const algoHint = String(props.algorithmType || 'unknown').toLowerCase()
   switch (lang) {
     case 'python':
-      pythonGenerator.algorithmTypeHint = algoHint
       return pythonGenerator.workspaceToCode(workspace)
     case 'javascript':
       return javascriptGenerator.workspaceToCode(workspace)
@@ -328,81 +336,144 @@ function downloadWorkspace() {
   } catch {}
 }
 
-// 更稳健的XML解析：优先使用Blockly的解析器，失败则回退到DOMParser，并自动包裹根节点
+// 鏇寸ǔ鍋ョ殑XML瑙ｆ瀽锛氫紭鍏堜娇鐢˙lockly鐨勮В鏋愬櫒锛屽け璐ュ垯鍥為€€鍒癉OMParser锛屽苟鑷姩鍖呰９鏍硅妭鐐?
 function safeParseXmlOrState(text) {
   let src = (text || '').replace(/^\uFEFF/, '').trim()
   if (!src) throw new Error('Empty XML text')
 
-  // 如果是序列化的JSON状态，直接返回
+  // 濡傛灉鏄簭鍒楀寲鐨凧SON鐘舵€侊紝鐩存帴杩斿洖
   if (src.startsWith('{')) {
     try {
       const state = JSON.parse(src)
       return { kind: 'state', value: state }
     } catch {
-      // 继续按XML处理
+      // 缁х画鎸塜ML澶勭悊
     }
   }
 
-  // 如果缺少<xml>根，但包含<block>，自动包裹
+  // 濡傛灉缂哄皯<xml>鏍癸紝浣嗗寘鍚?block>锛岃嚜鍔ㄥ寘瑁?
   const hasXmlTag = /^<\s*xml(\s+[^>]*)?>/i.test(src)
   if (!hasXmlTag && /<\s*block[\s>]/i.test(src)) {
     src = `<xml xmlns="https://developers.google.com/blockly/xml">${src}</xml>`
   }
 
-  // 先尝试Blockly自带解析器
-  try {
-    const textToDom =
-      (Blockly.Xml && Blockly.Xml.textToDom) ||
-      (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.textToDom)
-    if (typeof textToDom === 'function') {
-      const dom = textToDom(src)
-      return { kind: 'xml', value: dom }
+  // 浼樺厛灏濊瘯 Blockly 鐨勫師鐢熻В鏋愬櫒锛屽畠鐨勫閿欐€ф洿濂?
+  let doc = null
+  const textToDom = (Blockly.Xml && Blockly.Xml.textToDom) || (Blockly.utils && Blockly.utils.xml && Blockly.utils.xml.textToDom)
+  
+  if (typeof textToDom === 'function') {
+    try {
+      doc = textToDom(src)
+    } catch (e) {
+      // 蹇界暐
     }
-  } catch (e) {
-    // 继续尝试DOMParser
   }
 
-  // 回退：修复孤立的&符号并移除非法控制字符后使用DOMParser
-  src = src.replace(/&(?!amp;|lt;|gt;|quot;|apos;)/g, '&amp;')
-  src = src.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-
-  const parser = new DOMParser()
-  const doc = parser.parseFromString(src, 'text/xml')
-  if (doc.getElementsByTagName('parsererror').length) {
-    throw new Error('DOMParser was unable to parse')
+  // 濡傛灉鍘熺敓瑙ｆ瀽澶辫触锛屽洖閫€鍒?DOMParser锛堝厛鍋氫竴浜涢潪娉曞瓧绗︽竻鐞嗭級
+  if (!doc) {
+    src = src.replace(/&(?!amp;|lt;|gt;|quot;|apos;)/g, '&amp;')
+    src = src.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    const parser = new DOMParser()
+    doc = parser.parseFromString(src, 'text/xml')
+    if (doc.getElementsByTagName('parsererror').length) {
+      throw new Error('DOMParser was unable to parse XML')
+    }
   }
+
+  // 棰勫鐞嗭細淇 procedure 鍧椾腑 name 涓虹┖鐨勯棶棰?
+  // 娉ㄦ剰 doc 鏈夊彲鑳芥槸 Document锛屼篃鏈夊彲鑳芥槸 Element (textToDom 杩斿洖 Element)
+  const isElement = doc instanceof Element
+  const elements = isElement ? [doc] : [doc.documentElement]
+  
+  elements.forEach(root => {
+    if (!root) return
+    const procedureDefBlocks = root.querySelectorAll('block[type="procedures_defnoreturn"], block[type="procedures_defreturn"]')
+    procedureDefBlocks.forEach((block, index) => {
+      const nameField = block.querySelector('field[name="NAME"]')
+      if (nameField) {
+        const currentName = nameField.textContent
+        if (!currentName || currentName.trim() === '' || currentName === 'null') {
+          nameField.textContent = 'unnamed_procedure_' + index
+        }
+      }
+    })
+  })
+
   return { kind: 'xml', value: doc }
 }
 
 function importXml(xmlText) {
   try {
-    const parsed = safeParseXmlOrState(xmlText)
-    const clearAndLoad = Blockly.Xml && Blockly.Xml.clearWorkspaceAndLoadFromXml
-    const domToWorkspace = Blockly.Xml && Blockly.Xml.domToWorkspace
+    const originalEquals = Blockly.Names.equals
+    const originalGetName = Blockly.Names.prototype.getName
 
-    if (parsed.kind === 'state') {
-      // v10+ 工作区序列化加载
-      Blockly.serialization && Blockly.serialization.workspaces && Blockly.serialization.workspaces.load(parsed.value, workspace)
+    if (originalEquals) {
+      Blockly.Names.equals = function(a, b) {
+        if (a === null || a === undefined) a = ''
+        if (b === null || b === undefined) b = ''
+        a = String(a)
+        b = String(b)
+        return a.toLowerCase() === b.toLowerCase()
+      }
+    }
+
+    if (originalGetName) {
+      Blockly.Names.prototype.getName = function(a, b) {
+        if (a === null || a === undefined) {
+          console.warn('XML getName called with null/undefined name, using default')
+          a = 'unnamed_' + Math.random().toString(36).substr(2, 9)
+        }
+        a = String(a)
+        return originalGetName.call(this, a, b)
+      }
+    }
+
+    try {
+      const parsed = safeParseXmlOrState(xmlText)
+      const clearAndLoad = Blockly.Xml && Blockly.Xml.clearWorkspaceAndLoadFromXml
+      const domToWorkspace = Blockly.Xml && Blockly.Xml.domToWorkspace
+
+      if (parsed.kind === 'state') {
+        Blockly.serialization && Blockly.serialization.workspaces && Blockly.serialization.workspaces.load(parsed.value, workspace)
+      } else {
+        const xmlDom = parsed.value
+        if (typeof clearAndLoad === 'function') {
+          clearAndLoad(xmlDom, workspace)
+        } else if (typeof domToWorkspace === 'function') {
+          workspace && workspace.clear()
+          domToWorkspace(xmlDom, workspace)
+        } else {
+          throw new Error('XML workspace loader not available')
+        }
+      }
+
+      // 鍒濆鍖栨墍鏈?procedures 鍧楃殑 arguments_ 瀛楁
+      if (workspace) {
+        const allBlocks = workspace.getAllBlocks()
+        allBlocks.forEach(block => {
+          if (block.type && (block.type === 'procedures_defreturn' || block.type === 'procedures_defnoreturn')) {
+            if (!block.arguments_) {
+              block.arguments_ = []
+            }
+          }
+        })
+      }
+
       return true
+    } catch (e) {
+      console.error('Import XML failed:', e, '\nPreview:', String(xmlText || '').slice(0, 200))
+      return false
+    } finally {
+      if (originalEquals) Blockly.Names.equals = originalEquals
+      if (originalGetName) Blockly.Names.prototype.getName = originalGetName
     }
-
-    const xmlDom = parsed.value
-    if (typeof clearAndLoad === 'function') {
-      clearAndLoad(xmlDom, workspace)
-    } else if (typeof domToWorkspace === 'function') {
-      workspace && workspace.clear()
-      domToWorkspace(xmlDom, workspace)
-    } else {
-      throw new Error('XML workspace loader not available')
-    }
-    return true
   } catch (e) {
-    console.error('Import XML failed:', e, '\nPreview:', String(xmlText || '').slice(0, 200))
+    console.error('Import process failed:', e)
     return false
   }
 }
 
-// 本地文件导入：读取文本后复用 importXml
+// 鏈湴鏂囦欢瀵煎叆锛氳鍙栨枃鏈悗澶嶇敤 importXml
 async function handleFileUpload(file) {
   if (!file) return false
   try {
@@ -419,11 +490,39 @@ async function handleFileUpload(file) {
   }
 }
 
+let resizeObserver = null
+
 onMounted(() => {
   initWorkspace()
+  emit('update:code', generateCode(props.codeLanguage))
+  
+  // 鐩戝惉瀹瑰櫒澶у皬鍙樺寲锛岃嚜鍔ㄨ皟鏁碆lockly鐢诲竷浠ヤ慨澶嶅彸涓嬭UI閿欎綅闂
+  if (blocklyDiv.value && window.ResizeObserver) {
+    resizeObserver = new ResizeObserver(() => {
+      if (workspace) {
+        Blockly.svgResize(workspace)
+      }
+    })
+    resizeObserver.observe(blocklyDiv.value)
+  } else {
+    window.addEventListener('resize', handleResize)
+  }
 })
 
+function handleResize() {
+  if (workspace) {
+    Blockly.svgResize(workspace)
+  }
+}
+
 onBeforeUnmount(() => {
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  } else {
+    window.removeEventListener('resize', handleResize)
+  }
+  
   if (workspace) {
     workspace.dispose()
     workspace = null
@@ -436,7 +535,13 @@ watch(() => props.initialXml, (newXml) => {
   }
 })
 
-// 暴露给父组件调用
+watch(() => props.codeLanguage, (newLang) => {
+  if (workspace) {
+    emit('update:code', generateCode(newLang || 'javascript'))
+  }
+})
+
+// 鏆撮湶缁欑埗缁勪欢璋冪敤
 defineExpose({
   generateCode,
   clearWorkspace,
@@ -457,13 +562,34 @@ defineExpose({
   height: 100%;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 .blockly-workspace {
   width: 100%;
+  height: 100%;
   flex: 1;
   min-height: 400px;
   border: 1px solid var(--el-border-color, #dcdfe6);
   border-radius: 6px;
   overflow: hidden;
 }
+
+/* 淇鍙兘鐨剒-index闂锛岀‘淇濆脊鍑哄眰鍜屼笅鎷夎彍鍗曟纭樉绀?*/
+:deep(.blocklyFlyout) {
+  z-index: 30 !important;
+}
+:deep(.blocklyToolboxDiv) {
+  z-index: 20 !important;
+}
+:deep(.blocklyWidgetDiv) {
+  z-index: 100 !important;
+}
+:deep(.blocklyDropDownDiv) {
+  z-index: 110 !important;
+}
+:deep(.blocklyTooltipDiv) {
+  z-index: 120 !important;
+}
 </style>
+

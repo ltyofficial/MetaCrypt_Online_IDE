@@ -2,48 +2,47 @@
   <div class="landing">
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-greet">嗨，欢迎回来</div>
-        <div class="hero-sub">快速进入编排、查看任务动态，文档稍后开放</div>
-      </div>
-      <div class="hero-cards">
-        <div class="goto-card goto-composer" @click="goComposer">
-          <div class="goto-title">Go to</div>
-          <div class="goto-name">Composer</div>
+          <div class="hero-greet">Welcome to MetaCrypto Online</div>
+          <div class="hero-sub">Quickly enter cryptographic algorithm visual orchestration to build your cryptographic system.</div>
         </div>
-        <div class="goto-card goto-docs disabled" @click="goDocs">
+        <div class="hero-cards">
+          <div class="goto-card goto-composer" @click="createNewProject">
+            <div class="goto-title">Create</div>
+            <div class="goto-name">New Project</div>
+          </div>
+          <div class="goto-card goto-docs" @click="goDocs">
           <div class="goto-title">Go to</div>
           <div class="goto-name">Docs</div>
-          <div class="goto-tip">敬请期待</div>
+          <div class="goto-tip">User Guide & Updates</div>
         </div>
       </div>
     </div>
 
+    <!-- 资源列表部分 -->
     <div class="panel">
       <div class="panel-header">
-        <div>
-          <div class="panel-title">最新动态</div>
-          <div class="panel-sub">取自任务列表，保持更新</div>
-        </div>
-        <button class="link-btn" @click="goTasks">查看全部</button>
+        <h2>My Projects</h2>
       </div>
-      <div class="task-table">
-        <div class="task-head">
-          <span>状态</span>
-          <span>任务名称</span>
-          <span>任务ID</span>
-          <span>时间</span>
-          <span>操作</span>
-        </div>
-        <div v-if="loading" class="task-empty">加载中...</div>
-        <div v-else>
-          <div v-if="!latestTasks.length" class="task-empty">暂无任务</div>
-          <div v-else>
-            <div class="task-row" v-for="t in latestTasks" :key="t.jobId">
-              <span class="status-cell"><span :class="['status-chip', statusClass(t.rawStatus || t.status)]">{{ statusText(t.rawStatus || t.status) }}</span></span>
-              <span class="name-cell" :title="t.name">{{ t.name || '未命名任务' }}</span>
-              <span class="id-cell" :title="t.jobId">{{ formatJobId(t.jobId) }}</span>
-              <span class="time-cell">{{ formatTime(t.timestamp) }}</span>
-              <span class="op-cell"><button class="mini-btn" @click="openTask(t)">查看</button></span>
+      <div class="panel-body">
+        <div class="notice" v-if="!isLoggedIn">You are logged in as a guest and cannot view personal resources.</div>
+        <div class="list">
+          <div class="table">
+            <div class="thead">
+              <span>Project Name</span><span>Status</span><span>Actions</span>
+            </div>
+            <div class="tbody" v-if="loading">Loading...</div>
+            <div class="tbody" v-else-if="error">{{ error }}</div>
+            <div class="tbody" v-else-if="items.length === 0">No Data</div>
+            <div class="tbody" v-else>
+              <div class="row" v-for="item in items" :key="item.projectId">
+                <span class="cell name">{{ item.name }}</span>
+                <span class="cell status">Saved</span>
+                <span class="cell actions">
+                  <button class="action" @click="openProject(item)">Open</button>
+                  <button class="action" @click="rename(item)">Rename</button>
+                  <button class="action danger" @click="remove(item)">Delete</button>
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -53,74 +52,120 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { getRandomnessTasks } from '@/api/blockly/randomness'
+import { getToken } from '@/utils/auth'
+import { listProjects, renameProject, deleteProject, getProject } from '@/api/blockly/project'
 
 const router = useRouter()
-const tasks = ref([])
+function createNewProject() {
+  localStorage.removeItem('blockly-project-id')
+  localStorage.removeItem('blockly-project-name')
+  router.push('/blockly/index')
+}
+function goDocs() {
+  router.push('/docs')
+}
+
+// 资源列表逻辑
+const isLoggedIn = ref(!!getToken())
+const active = ref('mine')
+const items = ref([])
 const loading = ref(false)
+const error = ref('')
 
-const latestTasks = computed(() => {
-  const arr = Array.isArray(tasks.value) ? tasks.value : []
-  return arr.slice(0, 6)
-})
-
-function statusText(raw) {
-  const v = String(raw || '').toLowerCase()
-  if (v === 'success' || v === 'done') return '成功'
-  if (v === 'fail' || v === 'error') return '失败'
-  if (v === 'running') return '进行中'
-  return '未完成'
+function languageLabel(lang) {
+  if (lang === 'python') return 'Python'
+  if (lang === 'javascript') return 'JavaScript'
+  if (lang === 'mcl') return 'MCL'
+  return lang || 'Unknown'
 }
 
-function statusClass(raw) {
-  const v = String(raw || '').toLowerCase()
-  if (v === 'success' || v === 'done') return 'chip-success'
-  if (v === 'fail' || v === 'error') return 'chip-fail'
-  if (v === 'running') return 'chip-running'
-  return 'chip-pending'
+function algoLabel(t) {
+  if (!t || t === 'unknown') return 'Unknown Algorithm'
+  if (t === 'hash') return 'Hash'
+  if (t === 'block_cipher') return 'Block Cipher'
+  if (t === 'stream_cipher') return 'Stream Cipher'
+  if (t === 'xof') return 'XOF'
+  return t
 }
 
-function formatJobId(id) {
-  if (!id) return '-'
-  const s = String(id)
-  if (s.length <= 14) return s
-  return `${s.slice(0, 8)}…${s.slice(-6)}`
-}
-
-function formatTime(ts) {
-  if (!ts) return '-'
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return String(ts)
-  return d.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
-}
-
-async function fetchTasks() {
+async function fetchProjects() {
+  if (!isLoggedIn.value) return
   loading.value = true
+  error.value = ''
   try {
-    const resp = await getRandomnessTasks()
-    if (resp && resp.code === 200) {
-      const arr = Array.isArray(resp.data) ? resp.data : []
-      tasks.value = arr.map(x => ({
-        name: x.name || '未命名任务',
-        jobId: x.jobId || x.id || '',
-        status: x.status || x.rawStatus || 'running',
-        rawStatus: x.rawStatus || x.status || 'running',
-        timestamp: x.timestamp || x.createdAt || ''
-      }))
+    const res = await listProjects()
+    if (res && res.code === 200) {
+      const base = Array.isArray(res.data) ? res.data : []
+      items.value = base.map(it => ({ ...it, _algorithmType: 'unknown' }))
+      try {
+        const metas = await Promise.all(items.value.map(it => getProject(it.projectId).catch(() => null)))
+        metas.forEach((gp, idx) => {
+          if (gp && gp.code === 200 && gp.data && gp.data.metadata) {
+            const a = gp.data.metadata.algorithm_type
+            if (a) items.value[idx]._algorithmType = a
+          }
+        })
+      } catch {}
+    } else {
+      error.value = 'Load failed'
     }
-  } catch {}
-  loading.value = false
+  } catch (e) {
+    const code = e && (e.code ?? e.status)
+    if (code === 401 || code === 403) error.value = 'No permission, please login again'
+    else error.value = 'Network error, please try again later'
+  } finally {
+    loading.value = false
+  }
 }
 
-function goComposer() { router.push('/blockly') }
-function goDocs() { ElMessage.info('文档编写中，敬请期待') }
-function goTasks() { router.push('/tasks/index') }
-function openTask() { router.push('/tasks/index') }
+function openProject(item) {
+  try {
+    localStorage.setItem('blockly-project-id', item.projectId)
+    localStorage.setItem('blockly-project-name', item.name || 'Untitled')
+    router.push('/blockly/index')
+  } catch {}
+}
 
-onMounted(fetchTasks)
+async function rename(item) {
+  const newName = window.prompt('Enter new project name', item.name || '')
+  if (newName === null) return
+  const name = (newName || '').trim()
+  if (!name) return
+  try {
+    const res = await renameProject({ projectId: item.projectId, name })
+    if (res && res.code === 200) {
+      item.name = name
+      const currentId = localStorage.getItem('blockly-project-id')
+      if (currentId === item.projectId) localStorage.setItem('blockly-project-name', name)
+    }
+  } catch {
+    alert('Rename failed, please try again later')
+  }
+}
+
+async function remove(item) {
+  const ok = window.confirm(`Are you sure to delete project '${item.name || 'Untitled'}'? This action cannot be undone.`)
+  if (!ok) return
+  try {
+    const res = await deleteProject(item.projectId)
+    if (res && res.code === 200) {
+      items.value = items.value.filter(x => x.projectId !== item.projectId)
+      const currentId = localStorage.getItem('blockly-project-id')
+      if (currentId === item.projectId) {
+        localStorage.removeItem('blockly-project-id')
+        localStorage.removeItem('blockly-project-name')
+      }
+    } else {
+      alert('Delete failed, please try again later')
+    }
+  } catch {
+    alert('Delete failed, please try again later')
+  }
+}
+
+onMounted(fetchProjects)
 </script>
 
 <style scoped>
@@ -159,74 +204,38 @@ onMounted(fetchTasks)
   transition: transform .15s ease, box-shadow .15s ease, opacity .15s ease;
 }
 .goto-card:hover { transform: translateY(-4px); box-shadow: 0 16px 32px rgba(0,0,0,0.14); }
-.goto-card.disabled { cursor: not-allowed; opacity: 0.7; }
 .goto-title { font-size: 14px; opacity: 0.8; }
 .goto-name { font-size: 22px; font-weight: 700; margin-top: 6px; }
 .goto-tip { margin-top: 8px; font-size: 13px; color: var(--el-text-color-secondary); }
 .goto-composer { background: linear-gradient(135deg, var(--el-color-warning) 0%, var(--el-color-warning-light-3) 100%); color: #111827; }
 .goto-docs { background: linear-gradient(135deg, var(--el-color-info) 0%, var(--el-color-info-light-3) 100%); color: #0f172a; }
 
-.panel {
-  background: var(--el-bg-color);
-  border-radius: 18px;
-  padding: 18px 20px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.panel-header { display: flex; align-items: center; justify-content: space-between; }
-.panel-title { font-size: 20px; font-weight: 700; color: var(--el-text-color-primary); }
-.panel-sub { font-size: 13px; color: var(--el-text-color-secondary); margin-top: 4px; }
-.link-btn {
-  border: 1px solid var(--el-color-primary);
-  background: transparent;
-  color: var(--el-color-primary);
-  padding: 8px 14px;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
-.link-btn:hover { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
-
-.task-table { border: 1px solid var(--el-border-color); border-radius: 14px; overflow: hidden; background: var(--el-fill-color-blank); }
-.task-head, .task-row { display: grid; grid-template-columns: 120px 1fr 260px 180px 120px; align-items: center; }
-.task-head { padding: 12px 16px; background: var(--el-fill-color-light); color: var(--el-text-color-regular); font-weight: 600; font-size: 14px; }
-.task-row { padding: 12px 16px; border-top: 1px solid var(--el-border-color-lighter); color: var(--el-text-color-primary); }
-.task-row:hover { background: var(--el-fill-color-lighter); }
-.status-cell { display: flex; align-items: center; }
-.name-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.id-cell { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; color: var(--el-text-color-secondary); }
-.time-cell { color: var(--el-text-color-secondary); }
-.op-cell { display: flex; justify-content: flex-start; }
-.task-empty { padding: 16px; text-align: center; color: var(--el-text-color-secondary); }
-
-.status-chip { display: inline-flex; align-items: center; justify-content: center; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; min-width: 78px; }
-.chip-success { background: var(--el-color-success-light-9); color: var(--el-color-success); }
-.chip-fail { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
-.chip-running { background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
-.chip-pending { background: var(--el-fill-color); color: var(--el-text-color-secondary); }
-
-.mini-btn {
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: none;
-  background: linear-gradient(135deg, var(--el-color-success) 0%, var(--el-color-success-light-3) 100%);
-  color: var(--el-color-white);
-  cursor: pointer;
-  font-weight: 600;
-  transition: transform .12s ease, box-shadow .12s ease;
-}
-.mini-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0,0,0,0.12); }
+/* 资源列表样式 */
+.panel { display:flex; flex-direction:column; gap:12px; background: var(--el-bg-color); border-radius:12px; padding:12px; box-shadow:0 8px 22px rgba(0,0,0,0.04); border:1px solid var(--el-border-color); }
+.panel-header { display:flex; align-items:center; justify-content:space-between; }
+.panel-header h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.notice { margin-top:8px; color: var(--el-text-color-secondary); }
+.table { margin-top:16px; border:1px solid var(--el-border-color); border-radius:12px; overflow:hidden; background: var(--el-fill-color-blank); }
+.thead { display:grid; grid-template-columns: 2fr 1fr 1fr; background: var(--el-fill-color-light); padding:10px; color: var(--el-text-color-primary); }
+.thead span:nth-child(3) { text-align:center; }
+.tbody { padding:10px 12px; color: var(--el-text-color-secondary); }
+.row { display:grid; grid-template-columns: 2fr 1fr 1fr; align-items:center; padding:8px 0; border-top:1px solid var(--el-border-color-lighter); color: var(--el-text-color-primary); }
+.row:hover { background: var(--el-fill-color-lighter); }
+.row .actions { display:flex; gap:8px; justify-content:center; }
+.action { height:28px; padding:0 12px; border-radius:8px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); color: var(--el-text-color-primary); cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; justify-content:center; transition: transform .12s ease, box-shadow .12s ease; }
+.action:hover { transform: translateY(-1px); box-shadow:0 6px 16px rgba(0,0,0,0.06); }
+.action.danger { border-color: var(--el-color-danger); color: var(--el-color-danger); }
+.row:first-child { border-top:none; }
+.cell { padding:0 4px; }
+.name { color: var(--el-text-color-primary); }
+.actions { display:flex; gap:8px; }
 
 @media (max-width: 1100px) {
   .hero { grid-template-columns: 1fr; }
   .hero-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .task-head, .task-row { grid-template-columns: 120px 1fr 200px 160px 100px; }
 }
 
 @media (max-width: 800px) {
-  .task-head, .task-row { grid-template-columns: 100px 1fr 160px 140px 90px; font-size: 13px; }
   .landing { padding: 14px; }
 }
 </style>

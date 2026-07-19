@@ -1,14 +1,15 @@
 <template>
   <div class="login">
     <el-form ref="loginRef" :model="loginForm" :rules="loginRules" class="login-form">
-      <h3 class="title">密码登录</h3>
+      <h3 class="title">MetaCrypt Online IDE</h3>
+      <h4 class="sub-title">Sign in to continue</h4>
       <el-form-item prop="username">
         <el-input
           v-model="loginForm.username"
           type="text"
           size="large"
           auto-complete="off"
-          placeholder="请输入邮箱"
+          placeholder="Username"
         >
           <template #prefix><svg-icon icon-class="user" class="el-input__icon input-icon" /></template>
         </el-input>
@@ -19,7 +20,7 @@
           :type="passwordType"
           size="large"
           auto-complete="off"
-          placeholder="请输入密码"
+          placeholder="Password"
           @keyup.enter="handleLogin"
         >
           <template #prefix><svg-icon icon-class="password" class="el-input__icon input-icon" /></template>
@@ -40,7 +41,7 @@
           v-model="loginForm.code"
           size="large"
           auto-complete="off"
-          placeholder="验证码"
+          placeholder="Captcha"
           style="width: 63%"
           @keyup.enter="handleLogin"
         >
@@ -58,21 +59,21 @@
           style="width:100%;"
           @click.prevent="handleLogin"
         >
-          <span v-if="!loading">登 录</span>
-          <span v-else>登 录 中...</span>
+          <span v-if="!loading">Log In</span>
+          <span v-else>Logging in...</span>
         </el-button>
       </el-form-item>
       <div class="login-options">
-        <router-link to="#">找回密码</router-link>
+        <router-link to="#">Forgot Password</router-link>
         <span class="divider">|</span>
-        <router-link to="/register">注册账号</router-link>
+        <router-link to="/register">Create Account</router-link>
         <span class="divider">|</span>
-        <router-link to="#">意见反馈</router-link>
+        <router-link to="#">Feedback</router-link>
       </div>
     </el-form>
-    <!--  底部  -->
+    <!-- Footer -->
     <div class="el-login-footer">
-      <span>Copyright © 2018-2025 ruoyi.vip All Rights Reserved.</span>
+      <span>Copyright © 2025 MetaCrypt. All Rights Reserved.</span>
     </div>
   </div>
 </template>
@@ -98,9 +99,9 @@ const loginForm = ref({
 })
 
 const loginRules = {
-  username: [{ required: true, trigger: "blur", message: "请输入您的账号" }],
-  password: [{ required: true, trigger: "blur", message: "请输入您的密码" }],
-  code: [{ required: true, trigger: "change", message: "请输入验证码" }]
+  username: [{ required: true, trigger: "blur", message: "Please enter your username" }],
+  password: [{ required: true, trigger: "blur", message: "Please enter your password" }],
+  code: [{ required: true, trigger: "change", message: "Please enter the captcha" }]
 }
 
 const codeUrl = ref("")

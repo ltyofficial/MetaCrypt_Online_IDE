@@ -5,7 +5,9 @@
 
 // 导入Blockly核心
 import * as Blockly from 'blockly';
-import { Names } from 'blockly/core';
+import * as BlocklyCore from 'blockly/core';
+
+const Names = BlocklyCore.Names;
 
 // 创建MCL生成器
 const MCLGenerator = new Blockly.Generator("MCL");

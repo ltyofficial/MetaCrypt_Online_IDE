@@ -2,79 +2,62 @@
   <div class="editor-view">
   <div class="toolbar" @click.stop>
     <div class="name-save">
-      <input v-model="projectName" @input="onProjectNameInput" class="name-input" placeholder="请输入项目名称" />
-      <button class="save-btn" :disabled="saving" @click="onManualSave">保存</button>
-      <label class="auto-toggle"><input type="checkbox" v-model="autoSaveEnabled" /> 自动保存</label>
-      <span v-if="saveError" class="save-status error">{{ saveError }}</span>
-      <span v-if="lastSaveTime" class="save-status">已保存 {{ lastSaveTime }}</span>
+      <input v-model="projectName" @input="onProjectNameInput" class="name-input" placeholder="Enter Project Name" />
+      <button class="save-btn" :disabled="saving" @click="onManualSave">Save</button>
+      <div class="save-status-group">
+        <label class="auto-toggle"><input type="checkbox" v-model="autoSaveEnabled" /> Auto Save</label>
+        <span v-if="saveError" class="save-status error">{{ saveError }}</span>
+        <span v-if="lastSaveTime" class="save-status">Saved {{ lastSaveTime }}</span>
+      </div>
     </div>
 
     <div class="spacer"></div>
 
     <div class="menu-row">
-      <div class="menu-group" @mouseenter="openMenu = 'file'" @mouseleave="closeMenus">
-        <button class="menu-trigger">文件 ▾</button>
-        <div v-if="openMenu === 'file'" class="menu">
-          <button class="menu-item" @click="onGenerate">生成代码</button>
-          <button class="menu-item" @click="onExport">导出 XML</button>
-          <label class="menu-item file-item">
-            导入 XML
-            <input type="file" accept=".xml" @change="onImportFile($event)" />
-          </label>
-          <button class="menu-item" @click="onClear">清空工作区</button>
-        </div>
+      <div class="menu-group" style="gap: 10px; display: flex; align-items: center;">
+        <label class="primary-btn file-item" style="cursor:pointer; display:inline-flex; align-items:center; justify-content:center; margin-bottom: 0; font-weight: normal; font-size: 14px;">
+          Import Project
+          <input type="file" accept=".xml,.json" @change="onImportFile($event)" />
+        </label>
+        <button class="primary-btn" style="font-size: 14px;" @click="onExport">Export Project</button>
+        <button class="primary-btn" style="font-size: 14px;" @click="onExportCode">Export Code</button>
       </div>
 
       <div class="menu-group">
-        <label class="menu-label">语言</label>
+        <label class="menu-label">Language</label>
         <el-select v-model="lang" @change="onLanguageChange" class="selector-select" size="large" popper-class="blockly-select-popper">
-          <el-option label="MCL" value="mcl" />
-          <el-option label="Python" value="python" />
           <el-option label="JavaScript" value="javascript" />
+          <el-option label="Python" value="python" />
+          <el-option label="MCL" value="mcl" />
         </el-select>
       </div>
 
-      <div class="menu-group">
-        <label class="menu-label">算法类型</label>
-        <el-select v-model="algoType" @change="onAlgoTypeChange" class="selector-select" size="large" popper-class="blockly-select-popper">
-          <el-option label="hash" value="hash" />
-          <el-option label="block_cipher" value="block_cipher" />
-          <el-option label="stream_cipher" value="stream_cipher" />
-          <el-option label="xof" value="xof" />
-          <el-option label="unknown" value="unknown" />
-        </el-select>
-      </div>
-
-      <button class="primary-btn" @click="runCode">运行</button>
+      <button class="primary-btn" @click="runCode">Run Code</button>
     </div>
   </div>
     <div class="content">
       <div class="left">
-        <BlocklyEditor ref="editorRef" :initial-xml="initialXml" :code-language="lang" :algorithm-type="algoType" @update:code="onWorkspaceCode" @update:xml="onWorkspaceXml" />
+        <BlocklyEditor ref="editorRef" :initial-xml="initialXml" :code-language="lang" @update:code="onWorkspaceCode" @update:xml="onWorkspaceXml" />
       </div>
       <div class="right">
-        <textarea v-model="text" class="code" placeholder="代码或XML显示区"></textarea>
+        <textarea v-model="text" class="code" placeholder="Code or XML Display Area"></textarea>
+        <div v-if="showRunPanel" class="terminal-panel">
+          <div class="terminal-header">
+            <span>Run Result</span>
+            <button class="terminal-close" @click="showRunPanel = false">×</button>
+          </div>
+          <pre class="terminal-output">{{ runResult }}</pre>
+        </div>
       </div>
     </div>
 
     <div v-if="showNameDialog" class="name-dialog-mask" @click.self="cancelNameDialog">
       <div class="name-dialog">
-        <div class="name-title">项目命名</div>
-        <input v-model="nameInput" class="name-input" placeholder="请输入项目名（留空默认“未命名”）" />
+        <div class="name-title">Project Name</div>
+        <input v-model="nameInput" class="name-input" placeholder="Enter project name" />
         <div class="name-actions">
-          <button class="btn" @click="cancelNameDialog">取消</button>
-          <button class="btn" @click="confirmNameAndSave">确认并保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 运行结果弹窗 -->
-    <div v-if="showRunDialog" class="run-dialog-overlay" @click.self="showRunDialog = false">
-      <div class="run-dialog">
-        <h4>运行结果</h4>
-        <pre class="run-output">{{ runResult }}</pre>
-        <div class="name-actions" style="margin-top: 15px;">
-          <button class="btn" @click="showRunDialog = false">关闭</button>
+          <button class="btn" @click="cancelNameDialog">Cancel</button>
+          <button class="btn" @click="confirmNameAndSave">Confirm & Save</button>
         </div>
       </div>
     </div>
@@ -87,7 +70,7 @@ import BlocklyEditor from '@/components/blockly/BlocklyEditor.vue'
 import { saveProject, getProject } from '@/api/blockly/project'
 import { injectPrimitives } from '@/blockly/blockly-python-custom'
 
-const lang = ref('mcl')
+const lang = ref('javascript')
 const text = ref('')
 const editorRef = ref(null)
 const autoSaveEnabled = ref(true)
@@ -100,10 +83,10 @@ const projectName = ref(localStorage.getItem('blockly-project-name') || '')
 const openMenu = ref('')
 const showNameDialog = ref(false)
 const nameInput = ref('')
-const algoType = ref('unknown')
 const primitiveName = ref('')
+const algoType = ref('unknown')
 
-const showRunDialog = ref(false)
+const showRunPanel = ref(false)
 const runResult = ref('')
 const pyodideReady = ref(false)
 const pyodideInstance = ref(null)
@@ -112,10 +95,6 @@ const pyodideLoading = ref(false)
 function closeMenus() { openMenu.value = '' }
 
 function onLanguageChange() {
-  onGenerate()
-}
-
-function onAlgoTypeChange() {
   onGenerate()
 }
 
@@ -131,17 +110,42 @@ function onClear() {
 }
 function onExport() {
   if (!editorRef.value) return
-  text.value = editorRef.value.exportXml()
+  const xml = editorRef.value.exportXml()
+  const name = projectName.value || 'Untitled'
+  const blob = new Blob([xml], { type: 'application/xml' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${name}.xml`
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url) }, 0)
 }
+
+function onExportCode() {
+  const code = text.value || ''
+  if (!code) return
+  const ext = lang.value === 'python' ? 'py' : (lang.value === 'javascript' ? 'js' : 'txt')
+  const name = projectName.value || 'Untitled'
+  const blob = new Blob([code], { type: 'text/plain' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${name}.${ext}`
+  document.body.appendChild(a)
+  a.click()
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url) }, 0)
+}
+
 function onImportFile(e) {
   const file = e?.target?.files?.[0]
   if (!file || !editorRef.value) return
   editorRef.value.handleFileUpload(file).then((ok) => {
     if (!ok) {
-      alert('导入失败，请选择有效的XML文件')
+      alert('Import failed, please select a valid XML file')
     } else {
       // 导入视为新项目，避免覆盖旧项目
-      const baseName = String(file.name || '导入项目').replace(/\.[^.]+$/, '') || '导入项目'
+      const baseName = String(file.name || 'Imported Project').replace(/\.[^.]+$/, '') || 'Imported Project'
       resetProjectId('import', baseName)
       text.value = ''
     }
@@ -179,9 +183,10 @@ function resetProjectId(reason = 'import', newName = '') {
   const s4 = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).substring(1)
   projectId.value = `${s4()}${s4()}-${s4()}-${s4()}-${s4()}-${s4()}${s4()}${s4()}`
   localStorage.setItem('blockly-project-id', projectId.value)
-  const nameVal = (reason === 'import') ? (newName || '导入项目') : '未命名'
+  const nameVal = (reason === 'import') ? (newName || 'Imported Project') : 'Untitled'
   projectName.value = nameVal
   localStorage.setItem('blockly-project-name', projectName.value)
+  lang.value = 'javascript'
   algoType.value = 'unknown'
   primitiveName.value = ''
   lastSaveTime.value = ''
@@ -199,18 +204,19 @@ async function loadProject() {
     const res = await getProject(pid)
     if (res && res.code === 200 && res.data) {
       const meta = res.data.metadata || {}
-      if (meta.language) lang.value = meta.language
+      lang.value = meta.language || 'javascript'
       if (meta.xml) initialXml.value = meta.xml
       if (meta.name) {
         projectName.value = meta.name
         localStorage.setItem('blockly-project-name', meta.name)
       }
-      if (meta.algorithm_type) algoType.value = meta.algorithm_type
       if (meta.primitive) primitiveName.value = meta.primitive
     } else {
+      lang.value = 'javascript'
       initialXml.value = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
     }
   } catch {
+    lang.value = 'javascript'
     initialXml.value = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
   }
 }
@@ -224,13 +230,13 @@ function scheduleAutoSave() {
 
 async function onManualSave() {
   if (!projectName.value) onProjectNameInput()
-  if (!projectName.value) projectName.value = '未命名'
+  if (!projectName.value) projectName.value = 'Untitled'
   await doSave(false)
 }
 
 function cancelNameDialog() { showNameDialog.value = false }
 async function confirmNameAndSave() {
-  const name = (nameInput.value || '').trim() || '未命名'
+  const name = (nameInput.value || '').trim() || 'Untitled'
   projectName.value = name
   localStorage.setItem('blockly-project-name', name)
   showNameDialog.value = false
@@ -253,7 +259,7 @@ async function doSave(isAuto) {
       pythonCode: pyCode,
       jsCode: jsCode,
       mclCode: mclCode,
-      metadata: { name: projectName.value || '未命名', language: lang.value, xml: xmlText, savedAt: new Date().toISOString(), algorithm_type: algoType.value, primitive: primitiveName.value },
+      metadata: { name: projectName.value || 'Untitled', language: lang.value, xml: xmlText, savedAt: new Date().toISOString(), primitive: primitiveName.value, algorithm_type: algoType.value },
     }
     const res = await saveProject(payload)
     if (res && res.code === 200) {
@@ -263,8 +269,8 @@ async function doSave(isAuto) {
   } catch (e) {
     const code = e && (e.code ?? e.status)
     if (!isAuto) {
-      if (code === 401 || code === 403) saveError.value = '无权限，请重新登录'
-      else saveError.value = '保存失败，请检查网络'
+      if (code === 401 || code === 403) saveError.value = 'No permission, please login again'
+      else saveError.value = 'Save failed, please check network'
       setTimeout(() => { saveError.value = '' }, 3000)
     }
   } finally {
@@ -345,13 +351,13 @@ const initPyodide = async () => {
   try {
     // 依赖 index.html 引入的 pyodide.js
     if (typeof loadPyodide === 'undefined') {
-      throw new Error('Pyodide 脚本尚未加载完成，请刷新页面重试');
+      throw new Error('Pyodide script not loaded, please refresh and try again');
     }
     pyodideInstance.value = await loadPyodide();
     pyodideReady.value = true;
-    console.log('Pyodide初始化成功');
+    console.log('Pyodide initialized successfully');
   } catch (error) {
-    console.error('Pyodide初始化失败:', error);
+    console.error('Pyodide initialization failed:', error);
     throw error;
   } finally {
     pyodideLoading.value = false;
@@ -361,7 +367,7 @@ const initPyodide = async () => {
 // 运行代码统筹函数
 async function runCode() {
   if (lang.value === 'mcl') {
-    alert('MCL 语言是中间表示语言，无法在浏览器中直接运行，请生成 JS 或 Python 代码。');
+    alert('MCL is an intermediate representation language and cannot be run directly in the browser. Please generate JS or Python code.');
     return;
   }
 
@@ -390,27 +396,27 @@ function runJsCode(codeStr) {
     if (result !== undefined) {
       output += String(result) + '\n';
     }
-    runResult.value = output || '[无输出]';
+    runResult.value = output || '[No Output]';
   } catch (e) {
-    runResult.value = '错误: ' + e.message;
+    runResult.value = 'Error: ' + e.message;
   }
   console.log = originalLog;
-  showRunDialog.value = true;
+  showRunPanel.value = true;
 }
 
 // 运行 Python 代码
 async function runPythonCode(codeStr) {
   if (!pyodideReady.value) {
-    runResult.value = '正在初始化 Python 环境，请稍候...\n这可能需要几秒钟时间。';
-    showRunDialog.value = true;
+    runResult.value = 'Initializing Python environment, please wait...\nThis may take a few seconds.';
+    showRunPanel.value = true;
     try {
       await initPyodide();
     } catch (error) {
-      runResult.value = 'Python 环境初始化失败: ' + error.message;
+      runResult.value = 'Python environment initialization failed: ' + error.message;
       return;
     }
     if (!pyodideReady.value) {
-      runResult.value = 'Python 环境初始化失败';
+      runResult.value = 'Python environment initialization failed';
       return;
     }
   }
@@ -438,12 +444,12 @@ sys.stdout = StringIO()
       output += String(result) + '\n';
     }
     
-    runResult.value = output || '[无输出]';
+    runResult.value = output || '[No Output]';
   } catch (error) {
-    runResult.value = '错误: ' + error.message;
+    runResult.value = 'Error: ' + error.message;
   }
   
-  showRunDialog.value = true;
+  showRunPanel.value = true;
 }
 
 onMounted(() => { loadProject() })
@@ -474,6 +480,7 @@ onUnmounted(() => { document.removeEventListener('click', closeMenus) })
 .blockly-select-popper .el-select-dropdown__item.selected { font-weight:600; color: var(--el-color-primary); }
 .spacer { flex:1; }
 .name-save { display:flex; align-items:center; gap:8px; }
+.save-status-group { display: flex; flex-direction: column; justify-content: center; gap: 2px; }
 .name-input { width:220px; height:36px; border:1px solid var(--el-border-color); border-radius:10px; padding:0 10px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); }
 .primary-btn { height:36px; padding:0 14px; border:none; border-radius:10px; background: var(--el-color-primary); color: var(--el-color-white); cursor:pointer; box-shadow:0 8px 18px rgba(0,0,0,0.08); transition: transform .12s ease, opacity .12s ease; }
 .primary-btn:hover { opacity:0.94; transform: translateY(-1px); }
@@ -486,9 +493,54 @@ onUnmounted(() => { document.removeEventListener('click', closeMenus) })
 .save-status.error { color: var(--el-color-danger); }
 .content { display:grid; grid-template-columns: minmax(0,3fr) minmax(0,1fr); gap:12px; margin-top:12px; height: calc(100vh - 210px); }
 .left { height:100%; background: var(--el-bg-color); border:1px solid var(--el-border-color); border-radius:12px; padding:8px; overflow:hidden; }
-.right { height:100%; background: var(--el-bg-color); border:1px solid var(--el-border-color); border-radius:12px; padding:8px; display:flex; }
-.code { width:100%; height:100%; border:1px solid var(--el-border-color); border-radius:10px; padding:10px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; resize:none; }
-.run-output { max-height:50vh; overflow:auto; border:1px solid var(--el-border-color); border-radius:10px; padding:8px; background:#0b1220; color:#e6f2ff; }
+.right { height:100%; background: var(--el-bg-color); border:1px solid var(--el-border-color); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:8px; }
+.code { width:100%; flex:1; border:1px solid var(--el-border-color); border-radius:10px; padding:10px; background: var(--el-fill-color-blank); color: var(--el-text-color-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; resize:none; }
+
+.terminal-panel {
+  height: 200px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.terminal-header {
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: bold;
+  border-bottom: 1px solid var(--el-border-color);
+  user-select: none;
+}
+.terminal-close {
+  background: transparent;
+  border: none;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+}
+.terminal-close:hover {
+  color: var(--el-text-color-primary);
+}
+.terminal-output {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  background: #0b1220;
+  color: #e6f2ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .name-dialog-mask { position:fixed; inset:0; background:rgba(0,0,0,0.5); display:flex; align-items:center; justify-content:center; z-index:100; }
 .name-dialog { width:420px; max-width:90vw; background: var(--el-bg-color); border-radius:12px; padding:14px; border:1px solid var(--el-border-color); box-shadow:0 10px 30px rgba(0,0,0,0.18); }
 .name-title { font-weight:600; margin-bottom:8px; color: var(--el-text-color-primary); }
@@ -496,43 +548,5 @@ onUnmounted(() => { document.removeEventListener('click', closeMenus) })
 .btn { padding:8px 12px; border-radius:10px; border:1px solid var(--el-border-color); background: var(--el-fill-color-blank); cursor:pointer; }
 .btn:hover { background: var(--el-fill-color-light); }
 
-/* 运行弹窗样式 */
-.run-dialog-overlay {
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0,0,0,0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 2000;
-}
-
-.run-dialog {
-  background: #fff;
-  padding: 24px 20px 16px 20px;
-  border-radius: 8px;
-  min-width: 400px;
-  max-width: 80vw;
-  box-shadow: 0 2px 16px rgba(0,0,0,0.18);
-}
-
-.run-dialog h4 {
-  margin-top: 0;
-  margin-bottom: 10px;
-  color: #333;
-}
-
-.run-dialog .run-output {
-  background: #282c34;
-  color: #abb2bf;
-  padding: 10px;
-  border-radius: 4px;
-  max-height: 400px;
-  overflow: auto;
-  font-family: "Consolas", "Fira Code", monospace;
-  font-size: 14px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 @media (max-width: 1200px) { .content { grid-template-columns: 1fr; } .right { height:320px; } .code { height:300px; } }
 </style>

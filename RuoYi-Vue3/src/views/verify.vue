@@ -3,23 +3,23 @@
     <el-card class="verify-card" shadow="hover">
       <template #header>
         <div class="card-header">
-          <span>MetaCryptoOnline 邮箱验证</span>
+          <span>MetaCrypto Online Email Verification</span>
         </div>
       </template>
       <div class="verify-content">
         <div v-if="loading" class="status-box loading">
           <el-icon class="is-loading"><Loading /></el-icon>
-          <p>正在验证您的邮箱，请稍候...</p>
+          <p>Verifying your email, please wait...</p>
         </div>
         <div v-else-if="success" class="status-box success">
           <el-icon color="#67C23A"><CircleCheckFilled /></el-icon>
           <p>{{ message }}</p>
-          <el-button type="primary" @click="goToLogin" style="margin-top: 20px;">去登录</el-button>
+          <el-button type="primary" @click="goToLogin" style="margin-top: 20px;">Go to Login</el-button>
         </div>
         <div v-else class="status-box error">
           <el-icon color="#F56C6C"><CircleCloseFilled /></el-icon>
           <p>{{ message }}</p>
-          <el-button @click="goToLogin" style="margin-top: 20px;">返回登录页</el-button>
+          <el-button @click="goToLogin" style="margin-top: 20px;">Back to Login</el-button>
         </div>
       </div>
     </el-card>
@@ -44,7 +44,7 @@ onMounted(() => {
   if (!token) {
     loading.value = false
     success.value = false
-    message.value = '验证链接无效或缺失 token 参数'
+    message.value = 'The verification link is invalid or missing the token parameter.'
     return
   }
 
@@ -59,15 +59,15 @@ onMounted(() => {
     loading.value = false
     if (res.code === 200) {
       success.value = true
-      message.value = '恭喜，邮箱验证成功！您现在可以正常登录系统了。'
+      message.value = 'Email verification succeeded. You can now log in normally.'
     } else {
       success.value = false
-      message.value = res.msg || '邮箱验证失败。'
+      message.value = res.msg || 'Email verification failed.'
     }
   }).catch(err => {
     loading.value = false
     success.value = false
-    message.value = '服务器请求失败，请稍后再试。'
+    message.value = 'The server request failed. Please try again later.'
   })
 })
 

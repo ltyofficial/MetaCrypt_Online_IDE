@@ -2,6 +2,7 @@ services:
   mysql:
     image: mysql:8
     container_name: mc-mysql
+    restart: always
     environment:
       MYSQL_ROOT_PASSWORD: 555666
       MYSQL_DATABASE: ruoyi2owl
@@ -10,11 +11,12 @@ services:
       - ../mysql-data:/var/lib/mysql
       - ../ruoyi-vue-flask-master/sql:/docker-entrypoint-initdb.d
     ports:
-      - "3306:3306"
+      - "3307:3306"
 
   redis:
     image: redis:7
     container_name: mc-redis
+    restart: always
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - ../redis-data:/data
@@ -26,6 +28,7 @@ services:
       context: ..
       dockerfile: docker/backend.Dockerfile
     container_name: mc-backend
+    restart: always
     depends_on:
       - mysql
       - redis
@@ -37,81 +40,23 @@ services:
       DB_NAME: ruoyi2owl
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      CELERY_ENABLED: "1"
-      CELERY_BROKER_DB: "0"
+      CELERY_ENABLED: "0"
       MAIL_ENABLE_VERIFY: "true"
       MAIL_VERIFY_BASE_URL: "http://localhost"
     ports:
       - "9001:9001"
-    volumes:
-      - ../ruoyi-vue-flask-master:/app
-      - ../ruoyi-vue-flask-master/owl_admin/config/app.yml:/app/owl_admin/config/app.yml:ro
-      # 挂载 randomness-master 用于随机性检测
-      - ../randomness-master:/app/randomness-master
     working_dir: /app
-
-  # Celery Worker - 云原生任务处理器
-  celery-worker:
-    build:
-      context: ..
-      dockerfile: docker/backend.Dockerfile
-    container_name: mc-celery-worker
-    depends_on:
-      - mysql
-      - redis
-      - backend
-    environment:
-      DB_HOST: mysql
-      DB_PORT: 3306
-      DB_USER: root
-      DB_PASS: 555666
-      DB_NAME: ruoyi2owl
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      CELERY_BROKER_DB: "0"
-      CELERY_CONCURRENCY: "4"
-      RANDOMNESS_ROOT: /app/randomness-master
-    volumes:
-      - ../ruoyi-vue-flask-master:/app
-      - ../randomness-master:/app/randomness-master
-    working_dir: /app
-    command: celery -A owl_admin.celery_app:celery worker --loglevel=info --queues=default,randomness
-    restart: unless-stopped
-
-  # Celery Beat - 定时任务调度器（孤儿任务检测等）
-  celery-beat:
-    build:
-      context: ..
-      dockerfile: docker/backend.Dockerfile
-    container_name: mc-celery-beat
-    depends_on:
-      - mysql
-      - redis
-      - celery-worker
-    environment:
-      DB_HOST: mysql
-      DB_PORT: 3306
-      DB_USER: root
-      DB_PASS: 555666
-      DB_NAME: ruoyi2owl
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      CELERY_BROKER_DB: "0"
-    volumes:
-      - ../ruoyi-vue-flask-master:/app
-    working_dir: /app
-    command: celery -A owl_admin.celery_app:celery beat --loglevel=info
-    restart: unless-stopped
 
   frontend:
     build:
       context: ..
       dockerfile: docker/frontend.Dockerfile
     container_name: mc-frontend
+    restart: always
     depends_on:
       - backend
     ports:
-      - "8080:80"
+      - "8888:80"
 
 networks:
   default:

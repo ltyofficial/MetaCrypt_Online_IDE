@@ -272,49 +272,4 @@ class SysUserProjectPo(db.Model):
     meta: Mapped[Optional[dict]] = mapped_column("metadata", JSON, comment='项目元数据(JSON)')
 
 
-class SysRandomnessTaskPo(db.Model):
-    __tablename__ = 'sys_randomness_task'
-    __table_args__ = (
-        Index('idx_user_project', 'user_id', 'project_id'),
-        Index('idx_reproduced_from', 'reproduced_from'),
-        {'comment': '随机性测试任务表'}
-    )
 
-    job_id: Mapped[str] = mapped_column(String(64), primary_key=True, comment='任务ID')
-    user_id: Mapped[int] = mapped_column(BIGINT(20), nullable=False, comment='执行用户ID')
-    project_id: Mapped[str] = mapped_column(String(64), nullable=False, comment='项目ID')
-    name: Mapped[str] = mapped_column(String(128), nullable=False, comment='任务名称')
-    status: Mapped[str] = mapped_column(String(16), nullable=False, comment='任务状态')
-    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, comment='开始时间')
-    finished_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, comment='完成时间')
-    sample_bits: Mapped[Optional[int]] = mapped_column(INTEGER, comment='样本位数')
-    adapter: Mapped[Optional[str]] = mapped_column(String(32), comment='适配器类型')
-    primitive: Mapped[Optional[str]] = mapped_column(String(64), comment='原语函数名')
-    seed_hex: Mapped[Optional[str]] = mapped_column(String(128), comment='十六进制种子')
-    n_bits: Mapped[Optional[int]] = mapped_column(INTEGER, comment='每序列位数')
-    m_seq: Mapped[Optional[int]] = mapped_column(INTEGER, comment='序列数量')
-    result_json: Mapped[Optional[str]] = mapped_column(LONGTEXT, comment='测试结果JSON')
-    error: Mapped[Optional[str]] = mapped_column(String(512), comment='错误信息')
-    alpha: Mapped[Optional[float]] = mapped_column(DECIMAL(6, 5), comment='显著性水平')
-    failed_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='未通过测试数量')
-    total_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='测试总数')
-    evaluated_tests: Mapped[Optional[int]] = mapped_column(INTEGER, comment='参与统计的测试数')
-    pass_rate: Mapped[Optional[float]] = mapped_column(DECIMAL(6, 5), comment='通过率')
-    lcplt_total_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT总耗时(ms)')
-    lcplt_h2d_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT H2D(ms)')
-    lcplt_kernel_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT Kernel(ms)')
-    lcplt_d2h_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='LC-PLT D2H(ms)')
-    # MCL CUDA 样本生成计时字段
-    generate_total_ms: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='样本生成总耗时(ms)')
-    generate_mode: Mapped[Optional[str]] = mapped_column(String(16), comment='样本生成模式(gpu/cpu)')
-    generate_throughput_mbps: Mapped[Optional[float]] = mapped_column(DECIMAL(12, 3), comment='样本生成吞吐量(MB/s)')
-    # 可复现性扩展字段
-    env_json: Mapped[Optional[str]] = mapped_column(LONGTEXT, comment='执行环境信息(JSON)')
-    input_hash: Mapped[Optional[str]] = mapped_column(String(64), comment='输入数据SHA256哈希')
-    reproduced_from: Mapped[Optional[str]] = mapped_column(String(64), comment='复现来源任务ID')
-    reproduce_count: Mapped[Optional[int]] = mapped_column(INTEGER, server_default=text("'0'"), comment='被复现次数')
-    exec_path: Mapped[Optional[str]] = mapped_column(String(32), comment='执行路径(lcplt-gpu/lcplt-cpu)')
-    # 分布式计算扩展字段
-    target_queue: Mapped[Optional[str]] = mapped_column(String(32), comment='目标队列(gpu_high/gpu_low/cpu_high/cpu_default)')
-    celery_task_id: Mapped[Optional[str]] = mapped_column(String(64), comment='Celery 任务 ID')
-    worker_node: Mapped[Optional[str]] = mapped_column(String(64), comment='执行Worker节点标识')

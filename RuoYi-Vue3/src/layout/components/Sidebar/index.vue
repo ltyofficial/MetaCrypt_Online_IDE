@@ -37,7 +37,14 @@ const appStore = useAppStore()
 const settingsStore = useSettingsStore()
 const permissionStore = usePermissionStore()
 
-const sidebarRouters = computed(() => permissionStore.sidebarRouters)
+const sidebarRouters = computed(() => {
+  return permissionStore.sidebarRouters.filter(r => {
+    // Only show Home (path: '') and Blockly (path: '/blockly')
+    if (r.path === '' || r.path === '/') return true;
+    if (r.path === '/blockly') return true;
+    return false;
+  })
+})
 const showLogo = computed(() => settingsStore.sidebarLogo)
 const sideTheme = computed(() => settingsStore.sideTheme)
 const theme = computed(() => settingsStore.theme)

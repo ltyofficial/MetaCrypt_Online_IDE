@@ -9,7 +9,8 @@ RUN npm cache clean --force \
 
 # Copy source then patch native deps
 COPY RuoYi-Vue3/ ./
-RUN npm install @rollup/rollup-linux-x64-gnu sass-embedded-linux-x64 --no-save \
+RUN rm -rf dist \
+  && npm install @rollup/rollup-linux-x64-gnu sass-embedded-linux-x64 --no-save \
   && npm run build:prod
 
 ##### runtime
@@ -39,7 +40,30 @@ server {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   }
 
+  # Proxy /prod-api to backend for production builds
+  location /prod-api/ {
+    rewrite ^/prod-api/(.*)$ /$1 break;
+    proxy_pass http://backend:9001/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  }
+
+  # HTML and SPA entry should not be cached, otherwise browser may keep
+  # referencing outdated hashed bundles after a redeploy.
+  location = /index.html {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+  }
+
+  # Hashed static assets can be cached aggressively.
+  location /static/ {
+    expires 1y;
+    add_header Cache-Control "public, immutable" always;
+    try_files $uri =404;
+  }
+
   location / {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
     try_files $uri $uri/ /index.html;
   }
 }

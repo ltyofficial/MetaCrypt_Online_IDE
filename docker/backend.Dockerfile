@@ -2,22 +2,14 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# 安装编译工具（用于编译 rddetector）
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    wget \
-    ca-certificates \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
-
-# 安装 Go（用于编译 rddetector）
-RUN wget -q https://go.dev/dl/go1.21.5.linux-amd64.tar.gz \
-    && tar -C /usr/local -xzf go1.21.5.linux-amd64.tar.gz \
-    && rm go1.21.5.linux-amd64.tar.gz
-ENV PATH="/usr/local/go/bin:${PATH}"
-ENV CGO_ENABLED=0
-
 # 复制后端代码（compose 运行时实时挂载）
 COPY ruoyi-vue-flask-master/ /app/
+
+# 在镜像构建阶段修改配置，使其适应 Docker 容器间通信，而不会影响宿主机的本地文件
+RUN sed -i 's/localhost:3306/mysql:3306/g' /app/owl_admin/config/*.yml && \
+    sed -i 's/root:123456/root:555666/g' /app/owl_admin/config/*.yml && \
+    sed -i 's/metacrypto/ruoyi2owl/g' /app/owl_admin/config/*.yml && \
+    sed -i 's/localhost:6379/redis:6379/g' /app/owl_admin/config/*.yml
 
 # 安装依赖
 RUN pip install --no-cache-dir -r bin/requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple

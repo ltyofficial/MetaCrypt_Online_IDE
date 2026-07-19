@@ -125,34 +125,6 @@ def get_gpu_info() -> Dict[str, Any]:
     return gpu_info
 
 
-def get_lcplt_dll_info() -> Dict[str, Any]:
-    """Get LCPLT DLL info"""
-    dll_info = {
-        'exists': False,
-        'path': None,
-        'hash': None,
-    }
-    
-    randomness_root = os.environ.get('RANDOMNESS_ROOT', '')
-    if randomness_root:
-        dll_candidates = [
-            os.path.join(randomness_root, 'gpu', 'bin', 'lcplt_cuda.dll'),
-            os.path.join(randomness_root, 'gpu', 'bin', 'lcplt_cuda.so'),
-        ]
-        for dll_path in dll_candidates:
-            if os.path.isfile(dll_path):
-                dll_info['exists'] = True
-                dll_info['path'] = dll_path
-                try:
-                    with open(dll_path, 'rb') as f:
-                        dll_info['hash'] = 'sha256:' + hashlib.sha256(f.read()).hexdigest()[:16]
-                except Exception:
-                    pass
-                break
-    
-    return dll_info
-
-
 def get_celery_info(task_instance=None) -> Dict[str, Any]:
     """Get Celery worker info"""
     celery_info = {
@@ -186,9 +158,6 @@ def collect_env_info(task_instance=None) -> Dict[str, Any]:
         'os': get_os_info(),
         'cuda': get_cuda_info(),
         'gpu': get_gpu_info(),
-        'dependencies': {
-            'lcplt_dll': get_lcplt_dll_info(),
-        },
         'execution': {
             'celery': get_celery_info(task_instance),
             'collected_at': datetime.now(timezone.utc).isoformat(),

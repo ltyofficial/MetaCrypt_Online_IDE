@@ -16,8 +16,9 @@ source /docker-entrypoint-initdb.d/base/99_fix_sys_job.sql;
 source /docker-entrypoint-initdb.d/base/sys_user_project.sql;
 
 -- 5. 业务表：随机性测试任务表
-source /docker-entrypoint-initdb.d/base/sys_randomness_task.sql;
 
--- 6. 迁移脚本（按需执行）
--- source /docker-entrypoint-initdb.d/migrations/01_email_verification.sql;
+
+-- 6. 杩佺Щ鑴氭湰锛堟寜闇€鎵ц锛?
+source /docker-entrypoint-initdb.d/migrations/01_email_verification.sql;
 -- source /docker-entrypoint-initdb.d/migrations/02_task_reproducibility.sql;
+source /docker-entrypoint-initdb.d/migrations/03_add_test_user.sql;
