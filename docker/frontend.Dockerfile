@@ -2,10 +2,10 @@
 FROM node:18-bullseye AS build
 WORKDIR /app/RuoYi-Vue3
 
-# Install deps first to pull Linux optional binaries
-COPY RuoYi-Vue3/package.json RuoYi-Vue3/package-lock.json ./
+# Install deps from the committed lockfile for reproducible release builds.
+COPY RuoYi-Vue3/package.json RuoYi-Vue3/package-lock.json RuoYi-Vue3/.npmrc ./
 RUN npm cache clean --force \
-  && npm install
+  && npm ci
 
 # Copy source then patch native deps
 COPY RuoYi-Vue3/ ./
