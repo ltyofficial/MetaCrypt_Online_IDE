@@ -24,9 +24,10 @@ This repository is prepared as a reproducible software artifact suitable for jou
 
 ## Reproducible Deployment for Reviewers
 
-Compatibility note for `v1.1.2`:
+Compatibility note for `v1.1.3`:
 
-- This release keeps the artifact logic unchanged while improving startup compatibility for recent Windows Docker Desktop / Compose environments that may fail on `docker compose up -d --build` with a build-session gRPC error.
+- This release keeps the artifact logic unchanged while improving startup robustness across different Docker Desktop / Compose environments. The startup scripts use a two-step build-then-launch approach that avoids a known build-session interaction on some recent Compose versions.
+- On the **first launch** from a clean download, MySQL needs 30-60 seconds to initialise its data directory. During this window the backend may return 502 errors for API calls that require a database connection. The frontend login page (`GET /`) will still load; wait until MySQL becomes ready and then refresh the page.
 
 ### Software Requirement
 
@@ -46,8 +47,8 @@ Practical notes:
 - The first build on a new machine may require several minutes because Docker must download the base images and build the frontend and backend images.
 - Subsequent rebuilds are usually much faster because Docker can reuse previously downloaded layers and cached dependencies.
 - During startup, MySQL initializes the required schema automatically from `ruoyi-vue-flask-master/sql/`.
-- `start.bat` and `start.ps1` force the classic Docker builder on Windows Docker Desktop, which avoids a known `docker compose up -d --build` gRPC session error observed on some recent Compose/buildx versions.
-- If your Docker environment does not exhibit that issue, `docker compose up -d --build` remains equivalent.
+- On first launch, MySQL may take 30-60 seconds to become ready; if API calls return 502 during this window, wait and refresh the page.
+- `start.bat` and `start.ps1` use a two-step build-and-launch approach compatible with current Docker Desktop environments on Windows.
 
 ### Access URL
 
