@@ -1,0 +1,6 @@
+.git
+mysql-data/
+redis-data/
+**/__pycache__/
+*.pyc
+consistency-tests/sha256_test_report.txt

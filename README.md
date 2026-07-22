@@ -24,6 +24,10 @@ This repository is prepared as a reproducible software artifact suitable for jou
 
 ## Reproducible Deployment for Reviewers
 
+Compatibility note for `v1.1.2`:
+
+- This release keeps the artifact logic unchanged while improving startup compatibility for recent Windows Docker Desktop / Compose environments that may fail on `docker compose up -d --build` with a build-session gRPC error.
+
 ### Software Requirement
 
 - [Docker](https://www.docker.com/) with Docker Compose support
@@ -34,7 +38,7 @@ Run the following commands from the repository root:
 
 ```bash
 cd docker
-docker-compose up -d --build
+./start.bat
 ```
 
 Practical notes:
@@ -42,6 +46,8 @@ Practical notes:
 - The first build on a new machine may require several minutes because Docker must download the base images and build the frontend and backend images.
 - Subsequent rebuilds are usually much faster because Docker can reuse previously downloaded layers and cached dependencies.
 - During startup, MySQL initializes the required schema automatically from `ruoyi-vue-flask-master/sql/`.
+- `start.bat` and `start.ps1` force the classic Docker builder on Windows Docker Desktop, which avoids a known `docker compose up -d --build` gRPC session error observed on some recent Compose/buildx versions.
+- If your Docker environment does not exhibit that issue, `docker compose up -d --build` remains equivalent.
 
 ### Access URL
 
@@ -116,7 +122,7 @@ docker-compose down
 
 ```bash
 cd docker
-docker-compose up -d --build
+./start.bat
 ```
 
 Browser note:
